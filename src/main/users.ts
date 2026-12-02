@@ -4,6 +4,7 @@ import { updateSettings, type LocalPlan } from './settings'
 
 let activeUserId: string | undefined
 let usersMigrated = false
+let usersMigrating: Promise<void> | undefined
 
 export type DbUser = {
   id: string
@@ -79,8 +80,15 @@ export function ragOwnerId(): string {
   return activeUserId || 'rowe'
 }
 
-export async function migrateUsers(): Promise<void> {
-  if (usersMigrated) return
+export function migrateUsers(): Promise<void> {
+  if (usersMigrated) return Promise.resolve()
+  usersMigrating ??= runUsersMigration().finally(() => {
+    usersMigrating = undefined
+  })
+  return usersMigrating
+}
+
+async function runUsersMigration(): Promise<void> {
   await migrateRag()
   const db = getPool()
 

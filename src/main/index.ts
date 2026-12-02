@@ -1,4 +1,5 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import './runtime-env'
+import { app, shell, BrowserWindow, ipcMain, screen, session as electronSession } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -70,6 +71,7 @@ import {
   type AgentRunStatus
 } from './agent-runner'
 import {
+  askHighlight,
   copyJarvisDraft,
   hideJarvis,
   insertJarvisDraft,
@@ -78,8 +80,31 @@ import {
   selectCompanionAi,
   startCompanion,
   stopCompanion,
-  submitJarvisNote
+  submitJarvisNote,
+  syncQuickAsk
 } from './companion'
+import { excludeFromCapture } from './exclude-from-capture'
+import {
+  addMeetingFiles,
+  clearMeetingAnswer,
+  exportNotesTxt,
+  getMeetingState,
+  ingestMicChunk,
+  isMeetingActive,
+  listNotes,
+  openNote,
+  removeMeetingFile,
+  removeNote,
+  searchNotes,
+  selectTranscriptLine,
+  setAutoAnswer,
+  setListening,
+  setMicEnabled,
+  startMeeting,
+  stopMeeting,
+  summarizeNote
+} from './meeting/session'
+import { answerMeetingQuestion } from './meeting/answer'
 import { loadRenderer } from './renderer-url'
 import {
   clearAuthSession,
@@ -164,7 +189,24 @@ export function showMainWindow(): void {
   if (window.isMinimized()) {
     window.restore()
   }
+  // Keep the main window on a visible display (multi-monitor / off-screen recovery).
+  const { workArea } = screen.getPrimaryDisplay()
+  const bounds = window.getBounds()
+  const onScreen =
+    bounds.x + bounds.width > workArea.x &&
+    bounds.x < workArea.x + workArea.width &&
+    bounds.y + bounds.height > workArea.y &&
+    bounds.y < workArea.y + workArea.height
+  if (!onScreen) {
+    window.setBounds({
+      x: workArea.x + 80,
+      y: workArea.y + 80,
+      width: Math.min(bounds.width, workArea.width - 100),
+      height: Math.min(bounds.height, workArea.height - 100)
+    })
+  }
   window.show()
+  window.moveTop()
   window.focus()
 }
 
@@ -206,8 +248,19 @@ app.whenReady().then(() => {
     app.dock?.setIcon(icon)
   }
 
+  electronSession.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    // Mic capture for Meeting Mode (You / Them dual transcript).
+    if (permission === 'media') {
+      callback(true)
+      return
+    }
+    callback(false)
+  })
+
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
+    // Keep tray, Companion, chip, and main UI out of Zoom / Webex screen share.
+    excludeFromCapture(window)
   })
 
   ipcMain.handle('window:close', (event) => {
@@ -258,6 +311,7 @@ app.whenReady().then(() => {
 
   ipcMain.handle('auth:connect-cursor', async (_event, apiKey?: string) => {
     const connection = await connectCursor(apiKey)
+    syncQuickAsk()
     return { ...authStatus(), connection }
   })
 
@@ -556,6 +610,7 @@ app.whenReady().then(() => {
   ipcMain.handle('auth:disconnect', async () => {
     disconnectGithub()
     disconnectCursor()
+    syncQuickAsk()
     return authStatus()
   })
 
@@ -570,7 +625,9 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('cursor:connect', async (_event, apiKey?: string) => {
-    return connectCursor(apiKey)
+    const connection = await connectCursor(apiKey)
+    syncQuickAsk()
+    return connection
   })
 
   ipcMain.handle(
@@ -665,6 +722,33 @@ app.whenReady().then(() => {
     return copyJarvisDraft()
   })
 
+  ipcMain.handle('highlight:ask', () => {
+    askHighlight()
+  })
+
+  ipcMain.handle('meeting:start', () => startMeeting())
+  ipcMain.handle('meeting:stop', () => stopMeeting())
+  ipcMain.handle('meeting:state', () => getMeetingState())
+  ipcMain.handle('meeting:set-listening', (_event, on: boolean) => setListening(Boolean(on)))
+  ipcMain.handle('meeting:set-mic', (_event, on: boolean) => setMicEnabled(Boolean(on)))
+  ipcMain.handle('meeting:set-auto-answer', (_event, on: boolean) => setAutoAnswer(Boolean(on)))
+  ipcMain.handle('meeting:select-line', (_event, id?: string) => selectTranscriptLine(id))
+  ipcMain.handle('meeting:add-files', (event) => addMeetingFiles(event.sender))
+  ipcMain.handle('meeting:remove-file', (_event, path: string) => removeMeetingFile(String(path || '')))
+  ipcMain.handle('meeting:mic-chunk', (_event, samples: number[] | Int16Array) => {
+    ingestMicChunk(samples)
+  })
+  ipcMain.handle('meeting:answer', () => {
+    void answerMeetingQuestion()
+  })
+  ipcMain.handle('meeting:clear-answer', () => clearMeetingAnswer())
+  ipcMain.handle('meeting:notes-list', () => listNotes())
+  ipcMain.handle('meeting:notes-search', (_event, query?: string) => searchNotes(String(query || '')))
+  ipcMain.handle('meeting:notes-open', (_event, id: string) => openNote(String(id || '')))
+  ipcMain.handle('meeting:notes-delete', (_event, id: string) => removeNote(String(id || '')))
+  ipcMain.handle('meeting:notes-export-txt', (event) => exportNotesTxt(event.sender))
+  ipcMain.handle('meeting:notes-summarize', (_event, id: string) => summarizeNote(String(id || '')))
+
   ipcMain.handle('snip:gain', () => {
     return getSnipGain()
   })
@@ -690,6 +774,10 @@ app.whenReady().then(() => {
     initTray()
   }
 
+  syncQuickAsk()
+  // Surface the main window so Rowe isn't "lost" behind other apps after restart.
+  showMainWindow()
+
   void migrateRag()
     .then(() => migrateUsers())
     .then(() => ensurePublicYellowPagesSeeded())
@@ -707,6 +795,9 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   quitting = true
   stopCompanion()
+  if (isMeetingActive()) {
+    stopMeeting()
+  }
   void disposeCursor()
   void closeRag()
 })

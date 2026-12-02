@@ -8,7 +8,14 @@ import { answerWithRag, ragIsConfigured, trimChatHistory, type ChatTurn } from '
 import { selectedReadyProjects } from './rag/projects'
 import { resolveProjectsForQuestion } from './rag/workspace'
 import { getSettings, updateSettings, planAllowsAskLocal, recordLocalPlanUsage, type CompanionAi } from './settings'
-import { askShortcut, getFrontmostApp, glassWindowOptions, readQuotedText } from './platform'
+import {
+  askShortcut,
+  askShortcutLabel,
+  getFrontmostApp,
+  glassWindowOptions,
+  readQuotedText
+} from './platform'
+import { startHighlightWatch, stopHighlightWatch, takeHighlight } from './highlight'
 import {
   contextIsThin,
   isBrowserApp,
@@ -18,6 +25,7 @@ import {
 } from './ax-context'
 import { loadPinnedContext, savePinnedContext } from './pinned-context'
 import { copyDraft, insertDraft } from './insert-reply'
+import { warmWinHelper } from './win/uia'
 
 const ASK_SHORTCUT = askShortcut()
 const JARVIS_SIZES = {
@@ -70,6 +78,7 @@ const CURSOR_OFFSET: Record<string, { x: number; y: number }> = {
 let cursorWindow: BrowserWindow | undefined
 let jarvisWindow: BrowserWindow | undefined
 let active = false
+let quick = false
 let picking = false
 let companionEngine: CompanionAi | undefined
 let companionHistory: ChatTurn[] = []
@@ -93,11 +102,64 @@ export function isCompanionActive(): boolean {
   return active
 }
 
+function ready(): boolean {
+  return active || quick
+}
+
+function quickEngine(): CompanionAi | undefined {
+  if (getSettings().companionAi === 'system' && ragIsConfigured()) {
+    return 'system'
+  }
+  return getCursorApiKey() ? 'cursor' : undefined
+}
+
+// Highlight-to-ask and the ask shortcut stay on whenever an AI is available, without Companion Mode.
+export function syncQuickAsk(): void {
+  if (active) {
+    return
+  }
+  const engine = quickEngine()
+  if (!engine) {
+    stopQuickAsk()
+    return
+  }
+  companionEngine = engine
+  if (quick) {
+    return
+  }
+  quick = true
+  warmWinHelper()
+  registerAskShortcut()
+  startHighlightWatch()
+}
+
+function stopQuickAsk(): void {
+  if (!quick) {
+    return
+  }
+  quick = false
+  companionEngine = undefined
+  stopHighlightWatch()
+  globalShortcut.unregister(ASK_SHORTCUT)
+}
+
+function registerAskShortcut(): void {
+  globalShortcut.unregister(ASK_SHORTCUT)
+  if (
+    !globalShortcut.register(ASK_SHORTCUT, () => {
+      void askCompanion()
+    })
+  ) {
+    console.error(`Could not register ${ASK_SHORTCUT}`)
+  }
+}
+
 export function startCompanion(): void {
   if (active) {
     return
   }
 
+  stopQuickAsk()
   active = true
   picking = true
   companionEngine = undefined
@@ -105,6 +167,7 @@ export function startCompanion(): void {
   if (process.platform === 'darwin') {
     systemPreferences.isTrustedAccessibilityClient(true)
   }
+  warmWinHelper()
 
   hideTrayWindow()
   createCursorWindow()
@@ -150,15 +213,64 @@ export async function selectCompanionAi(engine: CompanionAi): Promise<void> {
   picking = false
   updateSettings({ companionAi: engine })
 
-  if (
-    !globalShortcut.register(ASK_SHORTCUT, () => {
-      void askCompanion()
-    })
-  ) {
-    console.error(`Could not register ${ASK_SHORTCUT}`)
-  }
+  registerAskShortcut()
+  startHighlightWatch()
 
   showJarvisPulse()
+}
+
+export function askHighlight(): void {
+  void askAboutHighlight()
+}
+
+async function askAboutHighlight(): Promise<void> {
+  const highlight = takeHighlight()
+  if (!highlight || !ready() || asking || picking || !companionEngine) {
+    return
+  }
+
+  const { point, appName } = highlight
+  setCursorWindowVisible(false)
+  try {
+    let selection = highlight.text
+    let clipboardText: string | undefined
+    if (!selection) {
+      const quoted = await readQuotedText()
+      selection = quoted.selection
+      clipboardText = quoted.clipboard
+    }
+    if (!selection.trim()) {
+      showJarvis('answer', point)
+      sendJarvis({
+        status: 'error',
+        text: `Could not read the highlighted text. Press ${askShortcutLabel()} instead.`,
+        appName
+      })
+      return
+    }
+    const context = await readScreenContext({
+      point,
+      appName,
+      selection,
+      clipboard: clipboardText,
+      staleClipboard: lastQuote
+    })
+    lastQuote = context.text.trim()
+    pendingAsk = { point, appName, context }
+    lastAsk = pendingAsk
+    composing = false
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Signal lost.'
+    showJarvis('answer', point)
+    sendJarvis({ status: 'error', text: message, appName })
+    return
+  } finally {
+    if (active) {
+      setCursorWindowVisible(true)
+    }
+  }
+
+  await finishAsk()
 }
 
 function showCompanionPick(pickError?: string): void {
@@ -190,10 +302,12 @@ export function stopCompanion(): void {
   composing = false
   pendingAsk = undefined
   stopPointerLoop()
+  stopHighlightWatch()
   globalShortcut.unregister(ASK_SHORTCUT)
   hideJarvis()
   closeCursorWindow()
   emitStatus()
+  syncQuickAsk()
 }
 
 export function hideJarvis(): void {
@@ -232,7 +346,7 @@ export function copyJarvisDraft(): string {
 }
 
 async function askCompanion(): Promise<void> {
-  if (!active || asking || picking || !companionEngine) {
+  if (!ready() || asking || picking || !companionEngine) {
     return
   }
 
@@ -281,7 +395,7 @@ async function askCompanion(): Promise<void> {
 
 async function finishAsk(note?: string, options?: JarvisAskOptions): Promise<void> {
   const pending = pendingAsk ?? lastAsk
-  if (!active || asking || !pending || !companionEngine) {
+  if (!ready() || asking || !pending || !companionEngine) {
     return
   }
 
@@ -437,7 +551,7 @@ function buildPrompt(
     context.subject ? `Subject: ${context.subject}` : ''
   ].filter(Boolean)
   if (appLines.length) {
-    parts.push(`Focused Mac app when they pressed the shortcut:\n${appLines.join('\n')}`)
+    parts.push(`Focused app when they asked:\n${appLines.join('\n')}`)
   }
 
   if (quoted) {
@@ -611,7 +725,7 @@ function showJarvisPulse(): void {
   })
 
   setTimeout(() => {
-    if (active && !asking && !composing && !picking) {
+    if (ready() && !asking && !composing && !picking) {
       hideJarvis()
     }
   }, 1800)

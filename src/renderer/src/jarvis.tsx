@@ -128,7 +128,8 @@ function Jarvis(): React.JSX.Element {
             <VoiceOrb className="h-36 w-36" label="Companion ready" />
             <p className="px-0.5 text-[12px] text-agent-text-soft">
               {state.text ? `${state.text} · ` : ''}
-              Press {window.api.platform === 'darwin' ? 'Control-Command-T' : 'Ctrl+Alt+T'} to ask
+              Highlight text, or press{' '}
+              {window.api.platform === 'darwin' ? 'Control-Command-T' : 'Ctrl+Alt+T'} to ask
             </p>
           </div>
         ) : null}

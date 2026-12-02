@@ -4,7 +4,7 @@ import { BrowserWindow } from 'electron'
 const GITHUB_OAUTH_PORT = 8791
 
 function githubEnv(name: 'GITHUB_CLIENT_ID' | 'GITHUB_CLIENT_SECRET' | 'GITHUB_EXCHANGE_URL'): string {
-  return (process.env[name] ?? import.meta.env[name] ?? '').trim()
+  return (process.env[name] ?? '').trim()
 }
 
 export function githubOAuthConfigured(): boolean {

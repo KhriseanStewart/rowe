@@ -161,6 +161,5 @@ function embeddingEndpoints(): Array<{ base: string; key: string }> {
 }
 
 function env(name: string): string | undefined {
-  const viteEnv = import.meta.env as unknown as Record<string, string | undefined>
-  return process.env[name]?.trim() || viteEnv[name]?.trim()
+  return process.env[name]?.trim() || undefined
 }

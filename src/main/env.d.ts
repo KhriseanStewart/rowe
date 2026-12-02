@@ -1,22 +1,30 @@
-interface ImportMetaEnv {
-  readonly CURSOR_API_KEY?: string
-  readonly GITHUB_CLIENT_ID?: string
-  readonly GITHUB_CLIENT_SECRET?: string
-  readonly GITHUB_EXCHANGE_URL?: string
-  readonly RAG_DATABASE_URL?: string
-  readonly OPENROUTER_API_KEY?: string
-  readonly OPENROUTER_CHAT_MODEL?: string
-  readonly OPENROUTER_EMBEDDING_MODEL?: string
-  readonly RAG_CHAT_MODEL?: string
-  readonly RAG_OPENROUTER_BASE_URL?: string
-  readonly RAG_OMNIROUTE_BASE_URL?: string
-  readonly RAG_OMNIROUTE_API_KEY?: string
-  readonly RAG_AI_GATEWAY?: string
-  readonly RAG_EMBEDDING_MODEL?: string
-  readonly RAG_EMBEDDING_DIMENSIONS?: string
-  readonly RAG_COMPRESSION?: string
-}
+// Secrets are deliberately NOT declared here: they are read from process.env at
+// runtime (src/main/runtime-env.ts) so they never get inlined into the bundle.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+interface ImportMetaEnv {}
 
 interface ImportMeta {
   readonly env: ImportMetaEnv
+}
+
+declare module '*.ps1?raw' {
+  const content: string
+  export default content
+}
+
+declare module '@maliant-technologies/node-system-audio' {
+  export class SystemAudioBuffer {
+    constructor(options?: { retentionSeconds?: number; targetSampleRate?: number })
+    start(): void
+    stop(): void
+    freeze(): void
+    status(): { state: string; filledMs: number; error?: string }
+    read(startMs: number, endMs: number): Buffer
+  }
+}
+
+declare module '@kutalia/whisper-node-addon' {
+  export function transcribe(options: Record<string, unknown>): Promise<{
+    transcription: string[][] | string[]
+  }>
 }

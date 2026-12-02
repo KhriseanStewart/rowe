@@ -42,6 +42,51 @@ type JarvisAskOptions = {
   pin?: boolean
 }
 
+type MeetingTranscriptLine = {
+  id: string
+  text: string
+  at: number
+  speaker?: 'you' | 'them'
+  partial?: boolean
+}
+
+type MeetingNote = {
+  id: string
+  title: string
+  startedAt: number
+  endedAt: number
+  lineCount: number
+  preview: string
+  path: string
+}
+
+type MeetingNoteDetail = MeetingNote & {
+  lines: MeetingTranscriptLine[]
+  files: string[]
+  answers: Array<{ question: string; answer: string; at: number }>
+  summary?: string
+}
+
+type MeetingState = {
+  active: boolean
+  listening: boolean
+  preparing?: boolean
+  modelReady?: boolean
+  micEnabled?: boolean
+  autoAnswer?: boolean
+  selfName?: string
+  lines: MeetingTranscriptLine[]
+  files: string[]
+  selectedId?: string
+  answer?: string
+  question?: string
+  status: 'idle' | 'listening' | 'preparing' | 'answering' | 'answered' | 'error'
+  error?: string
+  progress?: string
+  meetingId?: string
+  notes?: MeetingNote[]
+}
+
 type SnipGain = {
   ready: boolean
   commands: number
@@ -190,6 +235,29 @@ declare global {
       pinJarvisContext: () => Promise<void>
       insertJarvisDraft: (mode?: 'paste' | 'reply') => Promise<void>
       copyJarvisDraft: () => Promise<string>
+      askHighlight: () => Promise<void>
+      startMeeting: () => Promise<MeetingState>
+      stopMeeting: () => Promise<MeetingState>
+      getMeetingState: () => Promise<MeetingState>
+      setMeetingListening: (on: boolean) => Promise<MeetingState>
+      setMeetingMic: (on: boolean) => Promise<MeetingState>
+      setMeetingAutoAnswer: (on: boolean) => Promise<MeetingState>
+      selectMeetingLine: (id?: string) => Promise<MeetingState>
+      addMeetingFiles: () => Promise<MeetingState>
+      removeMeetingFile: (path: string) => Promise<MeetingState>
+      sendMeetingMicChunk: (samples: number[] | Int16Array) => Promise<void>
+      answerMeeting: () => Promise<void>
+      clearMeetingAnswer: () => Promise<MeetingState>
+      listMeetingNotes: () => Promise<MeetingNote[]>
+      searchMeetingNotes: (query: string) => Promise<MeetingNote[]>
+      openMeetingNote: (id: string) => Promise<MeetingNoteDetail | undefined>
+      deleteMeetingNote: (id: string) => Promise<MeetingNote[]>
+      exportMeetingNotesTxt: () => Promise<
+        { canceled: true } | { canceled: false; path: string; count: number }
+      >
+      summarizeMeetingNote: (
+        id: string
+      ) => Promise<{ ok: true; note: MeetingNoteDetail } | { ok: false; error: string }>
       getSnipGain: () => Promise<SnipGain>
       getAuthStatus: () => Promise<AuthStatus>
       updateProfileContext: (context: string) => Promise<void>
@@ -389,6 +457,7 @@ declare global {
       onCursorDelta: (listener: (chunk: string) => void) => () => void
       onCompanionStatus: (listener: (active: boolean) => void) => () => void
       onJarvisState: (listener: (state: JarvisState) => void) => () => void
+      onMeetingState: (listener: (state: MeetingState) => void) => () => void
     }
   }
 }

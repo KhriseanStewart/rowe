@@ -4,11 +4,11 @@ import { join } from 'path'
 
 let pool: Pool | undefined
 let migrated = false
+let migrating: Promise<void> | undefined
 let hasVector = false
 
 export function ragDatabaseUrl(): string {
-  const env = import.meta.env as { RAG_DATABASE_URL?: string }
-  return process.env.RAG_DATABASE_URL?.trim() || env.RAG_DATABASE_URL?.trim() || defaultUrl()
+  return process.env.RAG_DATABASE_URL?.trim() || defaultUrl()
 }
 
 export function getPool(): Pool {
@@ -25,10 +25,18 @@ export function vectorEnabled(): boolean {
   return hasVector
 }
 
-export async function migrateRag(): Promise<void> {
+export function migrateRag(): Promise<void> {
   if (migrated) {
-    return
+    return Promise.resolve()
   }
+  // Concurrent callers share one run; parallel DROP/ADD CONSTRAINT runs collide.
+  migrating ??= runRagMigration().finally(() => {
+    migrating = undefined
+  })
+  return migrating
+}
+
+async function runRagMigration(): Promise<void> {
   const db = getPool()
   try {
     await db.query('CREATE EXTENSION IF NOT EXISTS vector')

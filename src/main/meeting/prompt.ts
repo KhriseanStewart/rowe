@@ -1,0 +1,104 @@
+import { recentTranscriptText, type TranscriptLine } from './transcript'
+
+export type MeetingPromptInput = {
+  question: string
+  lines: TranscriptLine[]
+  screenText?: string
+  screenApp?: string
+  screenTitle?: string
+  fileContext?: string
+  selfName?: string
+}
+
+/** Build a speak-aloud answer prompt for a live meeting question. */
+export function buildMeetingPrompt(input: MeetingPromptInput): string {
+  const question = input.question.trim()
+  const selfName = input.selfName?.trim() || 'You'
+  const transcript = recentTranscriptText(input.lines, 3500, selfName)
+  const screen = (input.screenText || '').trim().slice(0, 3500)
+  const files = (input.fileContext || '').trim().slice(0, 8000)
+
+  return [
+    'You are helping the user answer a question asked verbally in a live video meeting (Zoom/Webex).',
+    'Write a short answer they can speak out loud in under ~20 seconds.',
+    'Plain spoken English. No markdown, no bullet lists, no preamble like "Sure" or "Here is".',
+    'If you need more info, say one short clarifying question they can ask.',
+    `In the transcript, "Them" is other people on the call and "${selfName}" is the user speaking into their mic.`,
+    '',
+    `Focused app: ${input.screenApp || 'unknown'}`,
+    input.screenTitle ? `Window/tab: ${input.screenTitle}` : '',
+    '',
+    'Question to answer:',
+    question || '(see recent Them lines in the transcript)',
+    '',
+    transcript ? `Recent meeting transcript:\n${transcript}` : '',
+    '',
+    screen ? `What is on their screen:\n${screen}` : '',
+    '',
+    files ? `Reference notes they uploaded:\n${files}` : ''
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n')
+    .trim()
+}
+
+const QUESTION_START =
+  /^(what|who|when|where|why|how|can|could|would|will|should|do|does|did|is|are|was|were|have|has|had)\b/i
+
+/** MeetMind-style question detector for auto-answer. */
+export function looksLikeQuestion(text: string): boolean {
+  const cleaned = text.trim()
+  if (cleaned.length < 4) {
+    return false
+  }
+  if (cleaned.includes('?')) {
+    return true
+  }
+  return QUESTION_START.test(cleaned)
+}
+
+export function pickMeetingQuestion(
+  lines: TranscriptLine[],
+  selectedId?: string
+): string {
+  if (selectedId) {
+    const selected = lines.find((line) => line.id === selectedId)
+    if (selected?.text.trim()) {
+      return selected.text.trim()
+    }
+  }
+  // Prefer questions from Them (other people on the call).
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]
+    if (line.speaker === 'you') {
+      continue
+    }
+    const text = line.text.trim()
+    if (looksLikeQuestion(text)) {
+      return text
+    }
+  }
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (lines[i].speaker !== 'you' && lines[i].text.trim()) {
+      return lines[i].text.trim()
+    }
+  }
+  return lines[lines.length - 1]?.text.trim() || ''
+}
+
+/** Latest unanswered Them question line, if any. */
+export function latestThemQuestion(
+  lines: TranscriptLine[],
+  answeredIds: Set<string>
+): TranscriptLine | undefined {
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]
+    if (line.speaker === 'you' || answeredIds.has(line.id)) {
+      continue
+    }
+    if (looksLikeQuestion(line.text)) {
+      return line
+    }
+  }
+  return undefined
+}

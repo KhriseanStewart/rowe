@@ -246,6 +246,13 @@ async function runLoop(agent: StoredAgent, goal: string, signal: AbortSignal): P
     } catch {
       // ignore
     }
+  } else if (process.platform === 'win32') {
+    const { BrowserWindow } = await import('electron')
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isVisible() && !window.isFocused()) {
+        window.flashFrame(true)
+      }
+    }
   }
 }
 

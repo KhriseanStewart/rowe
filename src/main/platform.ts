@@ -2,6 +2,8 @@ import { clipboard, type BrowserWindowConstructorOptions } from 'electron'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import koffi from 'koffi'
+import { frontmostWindowsApp, isTerminalWindow, rememberedWindow } from './win/apps'
+import { focusWindow, foregroundWindow, modifiersHeld, sendKey } from './win/native'
 
 const execFileAsync = promisify(execFile)
 
@@ -42,6 +44,10 @@ export function glassWindowOptions(): BrowserWindowConstructorOptions {
 
 export async function readQuotedText(): Promise<{ selection: string; clipboard: string }> {
   const previous = clipboard.readText()
+  // Ctrl+C in a Windows terminal interrupts the running command instead of copying.
+  if (process.platform === 'win32' && isTerminalWindow(foregroundWindow())) {
+    return { selection: '', clipboard: previous }
+  }
 
   try {
     await waitForShortcutKeysReleased()
@@ -72,14 +78,7 @@ export async function getFrontmostApp(): Promise<string> {
     }
 
     if (process.platform === 'win32') {
-      const { stdout } = await execFileAsync('powershell.exe', [
-        '-NoProfile',
-        '-WindowStyle',
-        'Hidden',
-        '-Command',
-        "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;using System.Text;public class W{[DllImport(\"user32.dll\")]public static extern IntPtr GetForegroundWindow();[DllImport(\"user32.dll\",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder t,int n);}'; $b = New-Object System.Text.StringBuilder 256; [void][W]::GetWindowText([W]::GetForegroundWindow(), $b, 256); $b.ToString()"
-      ])
-      return stdout.trim()
+      return await frontmostWindowsApp()
     }
   } catch {
     return ''
@@ -89,6 +88,15 @@ export async function getFrontmostApp(): Promise<string> {
 }
 
 async function waitForShortcutKeysReleased(): Promise<void> {
+  if (process.platform === 'win32') {
+    // Sending Ctrl+C while Alt is still down from Ctrl+Alt+T would arrive as Ctrl+Alt+C.
+    const deadline = Date.now() + 900
+    while (Date.now() < deadline && modifiersHeld()) {
+      await delay(30)
+    }
+    await delay(40)
+    return
+  }
   if (process.platform !== 'darwin') {
     await delay(80)
     return
@@ -124,6 +132,10 @@ export async function activateApp(appName: string): Promise<void> {
       return
     }
     if (process.platform === 'win32') {
+      const target = rememberedWindow(name)
+      if (target && focusWindow(target.hwnd)) {
+        return
+      }
       await execFileAsync(
         'powershell.exe',
         [
@@ -165,17 +177,14 @@ export async function pressReplyKey(): Promise<void> {
     return
   }
   if (process.platform === 'win32') {
-    await execFileAsync('powershell.exe', [
-      '-NoProfile',
-      '-WindowStyle',
-      'Hidden',
-      '-Command',
-      "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('r')"
-    ])
+    sendKey('r')
   }
 }
 
 export async function frontWindowTitle(): Promise<string> {
+  if (process.platform === 'win32') {
+    return foregroundWindow()?.title ?? ''
+  }
   if (process.platform !== 'darwin') {
     return ''
   }
@@ -217,14 +226,7 @@ async function postKeystroke(key: 'c' | 'v', command: boolean): Promise<void> {
   }
 
   if (process.platform === 'win32') {
-    const send = command ? `^${key}` : key
-    await execFileAsync('powershell.exe', [
-      '-NoProfile',
-      '-WindowStyle',
-      'Hidden',
-      '-Command',
-      `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${send}')`
-    ])
+    sendKey(key, command)
   }
 }
 

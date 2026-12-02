@@ -493,10 +493,34 @@ html[data-surface='tray'] {
   cursor: pointer;
 }
 
+.tray-meeting {
+  display: grid;
+  height: 28px;
+  flex-shrink: 0;
+  place-items: center;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(8, 102, 255, 0.12);
+  color: #0866ff;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  position: relative;
+  z-index: 2;
+}
+
+.tray-meeting:hover {
+  background: rgba(8, 102, 255, 0.2);
+}
+
 .tray-expand {
   display: grid;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
   place-items: center;
   border: 0;
@@ -504,6 +528,10 @@ html[data-surface='tray'] {
   background: rgba(15, 23, 42, 0.06);
   color: rgba(15, 23, 42, 0.55);
   cursor: pointer;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  position: relative;
+  z-index: 2;
 }
 
 .tray-expand:hover,

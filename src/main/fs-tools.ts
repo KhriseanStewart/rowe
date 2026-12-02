@@ -10,6 +10,7 @@ import {
   writeFileSync
 } from 'fs'
 import { basename, dirname, isAbsolute, normalize, resolve, sep } from 'path'
+import { BrowserWindow, dialog, type MessageBoxOptions } from 'electron'
 
 const execFileAsync = promisify(execFile)
 import { getWorkspaceRoots, isPathGranted, requestTrayFileAccess, withFolderAccess } from './local-folder'
@@ -330,12 +331,98 @@ async function readFileTool(
   }
 }
 
+type ApprovalKind = 'run_shell' | 'delete_path' | 'overwrite_file'
+
+/** Kinds the user ticked "don't ask again" for. Resets when Rowe restarts. */
+const sessionApproved = new Set<ApprovalKind>()
+
+const APPROVAL_COPY: Record<ApprovalKind, { title: string; message: string; allow: string }> = {
+  run_shell: {
+    title: 'Allow Rowe to run a command?',
+    message: 'Rowe AI wants to run this shell command',
+    allow: 'Run command'
+  },
+  delete_path: {
+    title: 'Allow Rowe to delete?',
+    message: 'Rowe AI wants to permanently delete this path (and everything inside it)',
+    allow: 'Delete'
+  },
+  overwrite_file: {
+    title: 'Allow Rowe to overwrite a file?',
+    message: 'Rowe AI wants to replace the entire contents of this existing file',
+    allow: 'Overwrite'
+  }
+}
+
+/**
+ * Ask the user before the AI runs a destructive or arbitrary action.
+ * Deny is the default/cancel button, so Esc or closing the dialog refuses.
+ */
+async function confirmAiAction(
+  kind: ApprovalKind,
+  detail: string,
+  sender?: Electron.WebContents
+): Promise<boolean> {
+  if (sessionApproved.has(kind)) return true
+  const copy = APPROVAL_COPY[kind]
+  const clipped = detail.length > 2000 ? detail.slice(0, 2000) + '\n…(truncated)' : detail
+  const prompt: MessageBoxOptions = {
+    type: 'warning',
+    buttons: ['Deny', copy.allow],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    title: copy.title,
+    message: copy.message,
+    detail: clipped,
+    checkboxLabel: "Don't ask again for this kind of action until Rowe restarts",
+    checkboxChecked: false
+  }
+  const window = sender && !sender.isDestroyed() ? BrowserWindow.fromWebContents(sender) : BrowserWindow.getFocusedWindow()
+  const choice = window && !window.isDestroyed()
+    ? await dialog.showMessageBox(window, prompt)
+    : await dialog.showMessageBox(prompt)
+  const allowed = choice.response === 1
+  if (allowed && choice.checkboxChecked) sessionApproved.add(kind)
+  return allowed
+}
+
+function deniedResult(name: FsToolName, what: string, path?: string): FsToolResult {
+  return {
+    name,
+    ok: false,
+    path,
+    summary: `User denied permission to ${what}. Do not retry this action; ask the user how they want to proceed.`
+  }
+}
+
+/** Environment for AI-run shell commands, with Rowe's own secrets stripped out. */
+const SECRET_ENV_KEY = /(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|DATABASE_URL)/i
+const SECRET_ENV_PREFIX = /^(OPENROUTER_|RAG_|GITHUB_|CURSOR_|VITE_FIREBASE_)/i
+
+function sanitizedShellEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (SECRET_ENV_KEY.test(key) || SECRET_ENV_PREFIX.test(key)) continue
+    env[key] = value
+  }
+  return env
+}
+
 async function writeFileTool(
   pathValue: string,
   content: string,
   opts?: { preferHints?: string[]; sender?: Electron.WebContents }
 ): Promise<FsToolResult> {
   const absolute = await resolveWritablePath(pathValue, opts)
+  if (existsSync(absolute)) {
+    const ok = await confirmAiAction(
+      'overwrite_file',
+      `${absolute}\n\nNew size: ${content.length} characters`,
+      opts?.sender
+    )
+    if (!ok) return deniedResult('write_file', `overwrite ${absolute}`, absolute)
+  }
   await withFolderAccess(dirname(absolute), () => {
     mkdirSync(dirname(absolute), { recursive: true })
     writeFileSync(absolute, content, 'utf8')
@@ -374,6 +461,16 @@ async function deleteTool(
   opts?: { preferHints?: string[]; sender?: Electron.WebContents }
 ): Promise<FsToolResult> {
   const absolute = await resolveWritablePath(pathValue, opts)
+  if (!existsSync(absolute)) {
+    return { name: 'delete_path', ok: true, path: absolute, summary: `Nothing to delete at ${absolute}` }
+  }
+  const isDir = statSync(absolute).isDirectory()
+  const ok = await confirmAiAction(
+    'delete_path',
+    `${absolute}\n\n${isDir ? 'This is a folder — all of its contents will be deleted.' : 'This is a file.'}\nThis does not go to the Recycle Bin / Trash and cannot be undone.`,
+    opts?.sender
+  )
+  if (!ok) return deniedResult('delete_path', `delete ${absolute}`, absolute)
   await withFolderAccess(dirname(absolute), () => {
     rmSync(absolute, { recursive: true, force: true })
   })
@@ -483,17 +580,16 @@ async function runShellTool(
   }
   assertUnderGrantedRoots(cwd)
 
+  const approved = await confirmAiAction('run_shell', `${trimmed}\n\nIn folder: ${cwd}`, opts?.sender)
+  if (!approved) return deniedResult('run_shell', `run: ${trimmed.slice(0, 80)}`, cwd)
+
   try {
     const { stdout, stderr } = await withFolderAccess(cwd, async () =>
       execFileAsync('/bin/bash', ['-lc', trimmed], {
         cwd,
         timeout: SHELL_TIMEOUT_MS,
         maxBuffer: 2_000_000,
-        env: {
-          ...process.env,
-          HOME: process.env.HOME,
-          PATH: process.env.PATH
-        }
+        env: sanitizedShellEnv()
       })
     )
     const out = [stdout, stderr].filter(Boolean).join('\n').trim()
