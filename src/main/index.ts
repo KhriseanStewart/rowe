@@ -126,6 +126,7 @@ import {
   summarizeNote
 } from './meeting/session'
 import { answerMeetingQuestion } from './meeting/answer'
+import { setMeetingWindowFocusable } from './meeting/window'
 import { loadRenderer } from './renderer-url'
 import {
   clearAuthSession,
@@ -777,6 +778,9 @@ app.whenReady().then(() => {
     void answerMeetingQuestion()
   })
   ipcMain.handle('meeting:clear-answer', () => clearMeetingAnswer())
+  ipcMain.handle('meeting:set-focusable', (_event, focusable: boolean) =>
+    setMeetingWindowFocusable(Boolean(focusable))
+  )
   ipcMain.handle('meeting:notes-list', () => listNotes())
   ipcMain.handle('meeting:notes-search', (_event, query?: string) =>
     searchNotes(String(query || ''))

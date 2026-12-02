@@ -660,10 +660,64 @@ async function streamGateway(
   )
 }
 
+const QUICK_GATEWAY_CACHE_MS = 60_000
+let quickGatewayCache: { at: number; list: Gateway[] } | undefined
+
+/**
+ * Low-latency single-turn answer: one streaming chat completion with no retrieval,
+ * tools or history. Used where time-to-first-word matters (live meeting answers).
+ * Gateway health is cached so OmniRoute's health probe isn't paid on every call;
+ * `modelEnv` names an optional env var that overrides the model (e.g. a fast one).
+ * Falls back to the next gateway only if a request fails before any text streamed.
+ */
+export async function streamQuickAnswer(input: {
+  system: string
+  user: string
+  onDelta: (chunk: string) => void
+  maxTokens?: number
+  modelEnv?: string
+}): Promise<{ text: string; usage?: LlmUsage; gateway: string; model: string }> {
+  const now = Date.now()
+  if (!quickGatewayCache || now - quickGatewayCache.at > QUICK_GATEWAY_CACHE_MS) {
+    quickGatewayCache = { at: now, list: await orderedGateways() }
+  }
+  const list = quickGatewayCache.list
+  if (!list.length) {
+    throw new Error('No AI gateway configured. Add OPENROUTER_API_KEY (or OmniRoute) in .env.')
+  }
+  const modelOverride = input.modelEnv ? env(input.modelEnv) : undefined
+  let lastError: unknown
+  for (const base of list) {
+    const gateway = modelOverride ? { ...base, model: modelOverride } : base
+    let streamed = false
+    try {
+      const result = await streamCompletion(
+        gateway,
+        [
+          { role: 'system', content: input.system },
+          { role: 'user', content: input.user }
+        ],
+        (chunk) => {
+          streamed = true
+          input.onDelta(chunk)
+        },
+        { maxTokens: input.maxTokens }
+      )
+      return { ...result, gateway: gateway.name, model: gateway.model }
+    } catch (error) {
+      if (streamed) throw error
+      lastError = error
+      quickGatewayCache = undefined // re-check health next time
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('All AI gateways failed.')
+}
+
 async function streamCompletion(
   gateway: Gateway,
   messages: unknown[],
-  onDelta: (chunk: string) => void
+  onDelta: (chunk: string) => void,
+  options: { maxTokens?: number } = {}
 ): Promise<{ text: string; usage?: LlmUsage }> {
   let response: Response
   try {
@@ -679,7 +733,8 @@ async function streamCompletion(
         stream: true,
         temperature: 0.1,
         messages,
-        stream_options: { include_usage: true }
+        stream_options: { include_usage: true },
+        ...(options.maxTokens ? { max_tokens: options.maxTokens } : {})
       })
     })
   } catch (error) {

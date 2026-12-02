@@ -23,6 +23,56 @@ export function trayShowShortcutLabel(): string {
   return process.platform === 'darwin' ? 'Control-Command-S' : 'Ctrl+Alt+S'
 }
 
+export type MeetingShortcutAction = 'answer' | 'toggle' | 'scrollUp' | 'scrollDown' | 'clear'
+
+/**
+ * Global shortcuts active only while Meeting Mode runs, so the overlay can be driven
+ * without clicking away from the call. Ctrl+Alt+Arrow is avoided on purpose: many
+ * Intel graphics drivers bind it to screen rotation.
+ */
+export function meetingShortcuts(): Array<{
+  action: MeetingShortcutAction
+  accelerator: string
+  label: string
+  description: string
+}> {
+  const mac = process.platform === 'darwin'
+  const mod = mac ? 'Command+Control' : 'Control+Alt'
+  const modLabel = mac ? 'Ctrl-Cmd-' : 'Ctrl+Alt+'
+  return [
+    {
+      action: 'answer',
+      accelerator: `${mod}+Return`,
+      label: `${modLabel}Enter`,
+      description: 'Answer latest question'
+    },
+    {
+      action: 'toggle',
+      accelerator: `${mod}+H`,
+      label: `${modLabel}H`,
+      description: 'Hide / show'
+    },
+    {
+      action: 'scrollUp',
+      accelerator: `${mod}+PageUp`,
+      label: `${modLabel}PgUp`,
+      description: 'Scroll up'
+    },
+    {
+      action: 'scrollDown',
+      accelerator: `${mod}+PageDown`,
+      label: `${modLabel}PgDn`,
+      description: 'Scroll down'
+    },
+    {
+      action: 'clear',
+      accelerator: `${mod}+Backspace`,
+      label: `${modLabel}Backspace`,
+      description: 'Dismiss answer'
+    }
+  ]
+}
+
 export function glassWindowOptions(): BrowserWindowConstructorOptions {
   if (process.platform === 'darwin') {
     return {

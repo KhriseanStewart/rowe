@@ -1,14 +1,21 @@
-import { screen } from 'electron'
 import { getCursorApiKey, sendCursorPrompt } from '../cursor'
-import { readScreenContext } from '../ax-context'
-import { getFrontmostApp } from '../platform'
-import { answerWithRag, ragIsConfigured } from '../rag/system-ai'
+import { answerWithRag, ragIsConfigured, streamQuickAnswer } from '../rag/system-ai'
 import { selectedReadyProjects } from '../rag/projects'
 import { resolveProjectsForQuestion } from '../rag/workspace'
 import { getSettings, planAllowsAskLocal, recordLocalPlanUsage } from '../settings'
-import { buildMeetingPrompt, pickMeetingQuestion } from './prompt'
+import {
+  buildMeetingMessages,
+  buildMeetingPrompt,
+  looksLikeCodeQuestion,
+  pickMeetingEngine,
+  pickMeetingQuestion
+} from './prompt'
+import { screenContextForAnswer } from './screen-cache'
 import { getMeetingState, meetingFileContext, setMeetingAnswerState } from './session'
 import { showMeetingWindow } from './window'
+
+/** ~20 seconds of speech is ~60 words; leave headroom for a clarifying question. */
+const SPOKEN_ANSWER_MAX_TOKENS = 220
 
 /**
  * Answer the selected / latest meeting question for the user to speak aloud.
@@ -35,39 +42,36 @@ export async function answerMeetingQuestion(): Promise<void> {
     return
   }
 
-  // Prefer Cursor whenever a key is connected; System AI only if Cursor is missing.
-  const engine = getCursorApiKey()
-    ? 'cursor'
-    : getSettings().companionAi === 'system' && ragIsConfigured()
-      ? 'system'
-      : undefined
+  const engine = pickMeetingEngine({
+    codeQuestion: looksLikeCodeQuestion(question),
+    cursorConnected: Boolean(getCursorApiKey()),
+    gatewayConfigured: ragIsConfigured(),
+    systemAiSelected: getSettings().companionAi === 'system'
+  })
 
   if (!engine) {
     setMeetingAnswerState({
       status: 'error',
-      error: 'Connect a Cursor key in Rowe (recommended), or configure System AI.'
+      error: 'Add an OpenRouter key (fastest), or connect a Cursor key in Rowe.'
     })
     return
   }
 
-  // Keep whatever size/position the user set — do not snap the overlay.
+  // Keep whatever size/position the user set, and don't take focus from the call.
   showMeetingWindow({ reposition: false })
   setMeetingAnswerState({ status: 'answering', question, answer: '', error: undefined })
 
   try {
-    const point = screen.getCursorScreenPoint()
-    const appName = await getFrontmostApp()
-    const context = await readScreenContext({ point, appName, selection: '' })
-    const fileContext = meetingFileContext()
-    const prompt = buildMeetingPrompt({
+    const screen = await screenContextForAnswer()
+    const promptInput = {
       question,
       lines: state.lines,
-      screenApp: context.appName || appName,
-      screenTitle: context.windowTitle || context.title,
-      screenText: context.text,
-      fileContext,
+      screenApp: screen?.context.appName || screen?.appName,
+      screenTitle: screen?.context.windowTitle || screen?.context.title,
+      screenText: screen?.context.text,
+      fileContext: meetingFileContext(),
       selfName: state.selfName
-    })
+    }
 
     let output = ''
     const onDelta = (chunk: string): void => {
@@ -76,7 +80,24 @@ export async function answerMeetingQuestion(): Promise<void> {
     }
 
     let final = ''
-    if (engine === 'system') {
+    if (engine === 'fast') {
+      const { system, user } = buildMeetingMessages(promptInput)
+      const result = await streamQuickAnswer({
+        system,
+        user,
+        onDelta,
+        maxTokens: SPOKEN_ANSWER_MAX_TOKENS,
+        modelEnv: 'MEETING_CHAT_MODEL'
+      })
+      final = result.text
+      recordLocalPlanUsage({
+        openRouterSpendUsd: result.usage?.costUsd,
+        promptTokens: result.usage?.promptTokens,
+        completionTokens: result.usage?.completionTokens,
+        askCount: 1,
+        source: 'meeting-fast'
+      })
+    } else if (engine === 'system') {
       const projects = await selectedReadyProjects()
       if (!projects.length) {
         throw new Error('Select an indexed reference project for System AI, or use Cursor.')
@@ -91,7 +112,7 @@ export async function answerMeetingQuestion(): Promise<void> {
         projectIds: resolved.projectIds,
         subjectIds: resolved.subjectIds,
         referenceIds: resolved.referenceIds,
-        liveContext: prompt,
+        liveContext: buildMeetingPrompt(promptInput),
         resolutionNote: resolved.note,
         onDelta
       })
@@ -108,7 +129,7 @@ export async function answerMeetingQuestion(): Promise<void> {
         recordLocalPlanUsage({ askCount: 1, source: 'meeting-system' })
       }
     } else {
-      final = await sendCursorPrompt(prompt, onDelta)
+      final = await sendCursorPrompt(buildMeetingPrompt(promptInput), onDelta)
       recordLocalPlanUsage({ askCount: 1, source: 'meeting-cursor' })
     }
 

@@ -80,6 +80,8 @@ type MeetingState = {
   progress?: string
   meetingId?: string
   notes?: MeetingNote[]
+  hotkeys?: Array<{ action: string; label: string; description: string }>
+  hotkeyWarning?: string
 }
 
 type SnipGain = {
@@ -255,6 +257,8 @@ const api = {
     ipcRenderer.invoke('meeting:mic-chunk', samples),
   answerMeeting: (): Promise<void> => ipcRenderer.invoke('meeting:answer'),
   clearMeetingAnswer: (): Promise<MeetingState> => ipcRenderer.invoke('meeting:clear-answer'),
+  setMeetingFocusable: (focusable: boolean): Promise<void> =>
+    ipcRenderer.invoke('meeting:set-focusable', focusable),
   listMeetingNotes: (): Promise<MeetingNote[]> => ipcRenderer.invoke('meeting:notes-list'),
   searchMeetingNotes: (query: string): Promise<MeetingNote[]> =>
     ipcRenderer.invoke('meeting:notes-search', query),
@@ -547,6 +551,13 @@ const api = {
     ipcRenderer.on('meeting:state', handler)
     return () => {
       ipcRenderer.removeListener('meeting:state', handler)
+    }
+  },
+  onMeetingScroll: (listener: (direction: 'up' | 'down') => void): (() => void) => {
+    const handler = (_event: unknown, direction: 'up' | 'down'): void => listener(direction)
+    ipcRenderer.on('meeting:scroll', handler)
+    return () => {
+      ipcRenderer.removeListener('meeting:scroll', handler)
     }
   }
 }

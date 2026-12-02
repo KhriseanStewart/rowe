@@ -38,6 +38,8 @@ type MeetingState = {
   error?: string
   progress?: string
   notes?: MeetingNote[]
+  hotkeys?: Array<{ action: string; label: string; description: string }>
+  hotkeyWarning?: string
 }
 
 function selfLabel(state: MeetingState): string {
@@ -69,6 +71,8 @@ function Meeting(): React.JSX.Element {
   const [answerCollapsed, setAnswerCollapsed] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const shellRef = useRef<HTMLDivElement>(null)
+  const transcriptScrollRef = useRef<HTMLDivElement>(null)
+  const answerScrollRef = useRef<HTMLDivElement>(null)
   const micRef = useRef<{
     stream?: MediaStream
     context?: AudioContext
@@ -86,6 +90,26 @@ function Meeting(): React.JSX.Element {
         setAnswerCollapsed(false)
         setTab('live')
       }
+    })
+  }, [])
+
+  // The overlay doesn't take keyboard focus (so clicks don't pull focus from the call);
+  // only the Notes tab, which has a search box, needs it.
+  useEffect(() => {
+    void window.api.setMeetingFocusable(tab === 'notes')
+  }, [tab])
+
+  // Scroll hotkeys: page through the answer if one is showing, else the transcript.
+  useEffect(() => {
+    return window.api.onMeetingScroll((direction) => {
+      const answerBox = answerScrollRef.current
+      const target =
+        answerBox && answerBox.scrollHeight > answerBox.clientHeight
+          ? answerBox
+          : transcriptScrollRef.current
+      if (!target) return
+      const step = Math.max(60, target.clientHeight * 0.8)
+      target.scrollBy({ top: direction === 'up' ? -step : step, behavior: 'smooth' })
     })
   }, [])
 
@@ -350,6 +374,17 @@ function Meeting(): React.JSX.Element {
             ))}
           </div>
 
+          {state.hotkeys?.length || state.hotkeyWarning ? (
+            <p className="shrink-0 px-1 text-[10px] leading-snug text-agent-text-soft">
+              {state.hotkeys
+                ?.map((key) => `${key.label} ${key.description.toLowerCase()}`)
+                .join(' · ')}
+              {state.hotkeyWarning ? (
+                <span className="ml-1 text-amber-400">({state.hotkeyWarning})</span>
+              ) : null}
+            </p>
+          ) : null}
+
           <div
             className={`min-h-0 flex-1 gap-2 ${
               wide && hasAnswerPanel && !answerCollapsed ? 'grid grid-cols-2' : 'flex flex-col'
@@ -360,7 +395,7 @@ function Meeting(): React.JSX.Element {
                 <span className="text-[11px] font-medium text-agent-text-soft">Transcript</span>
                 <span className="text-[10px] text-agent-text-soft">{selfLabel(state)} · Them</span>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              <div ref={transcriptScrollRef} className="min-h-0 flex-1 overflow-y-auto p-2">
                 {state.lines.length === 0 ? (
                   <p className="px-1 py-8 text-center text-[12px] text-agent-text-soft">
                     Waiting for speech. Them = call audio. {selfLabel(state)} = your mic.
@@ -440,7 +475,7 @@ function Meeting(): React.JSX.Element {
                   </button>
                 </div>
                 {!answerCollapsed ? (
-                  <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                  <div ref={answerScrollRef} className="min-h-0 flex-1 overflow-y-auto p-3">
                     {state.question ? (
                       <p className="mb-2 text-[11px] text-agent-text-soft">Q: {state.question}</p>
                     ) : null}

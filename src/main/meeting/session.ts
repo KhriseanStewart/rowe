@@ -24,7 +24,8 @@ import {
   type MeetingNote,
   type MeetingNoteDetail
 } from './notes'
-import { latestThemQuestion } from './prompt'
+import { latestThemQuestion, looksLikeQuestion } from './prompt'
+import { clearScreenContextCache, prefetchScreenContext } from './screen-cache'
 import { SpeechSegmenter, type SegmentEvent } from './segmenter'
 import { TranscribeQueue, type TranscribeJob } from './transcribe-queue'
 import {
@@ -41,9 +42,12 @@ import { getActiveUserId, getUserProfile } from '../users'
 import {
   createMeetingWindow,
   hideMeetingWindow,
+  sendMeetingScroll,
   sendMeetingState,
-  showMeetingWindow
+  showMeetingWindow,
+  toggleMeetingWindow
 } from './window'
+import { registerMeetingHotkeys, unregisterMeetingHotkeys, type MeetingHotkeyInfo } from './hotkeys'
 
 export type MeetingState = {
   active: boolean
@@ -64,6 +68,10 @@ export type MeetingState = {
   progress?: string
   meetingId?: string
   notes?: MeetingNote[]
+  /** Global shortcuts active while the meeting runs. */
+  hotkeys?: MeetingHotkeyInfo[]
+  /** Set when another app already owns some of the shortcuts. */
+  hotkeyWarning?: string
 }
 
 /** How often new system audio is pulled into the segmenter. */
@@ -108,6 +116,8 @@ let lastAutoAnswerAt = 0
 let linesSinceSave = 0
 let notesCache: MeetingNote[] = []
 let selfName = 'You'
+let hotkeys: MeetingHotkeyInfo[] = []
+let hotkeyWarning: string | undefined
 
 /** Resolve a display name for your mic lines. Never shared with Zoom peers. */
 export async function resolveSelfDisplayName(): Promise<string> {
@@ -149,8 +159,35 @@ export function getMeetingState(): MeetingState {
     error,
     progress,
     meetingId,
-    notes: notesCache
+    notes: notesCache,
+    hotkeys,
+    hotkeyWarning
   }
+}
+
+function enableMeetingHotkeys(): void {
+  const result = registerMeetingHotkeys({
+    answer: () => {
+      if (status === 'answering') return
+      void import('./answer').then(({ answerMeetingQuestion }) => answerMeetingQuestion())
+    },
+    toggle: () => toggleMeetingWindow(),
+    scrollUp: () => sendMeetingScroll('up'),
+    scrollDown: () => sendMeetingScroll('down'),
+    clear: () => {
+      clearMeetingAnswer()
+    }
+  })
+  hotkeys = result.active
+  hotkeyWarning = result.failed.length
+    ? `In use by another app: ${result.failed.join(', ')}`
+    : undefined
+}
+
+function disableMeetingHotkeys(): void {
+  unregisterMeetingHotkeys()
+  hotkeys = []
+  hotkeyWarning = undefined
 }
 
 export function isMeetingActive(): boolean {
@@ -179,6 +216,7 @@ export async function startMeeting(): Promise<MeetingState> {
   lastAutoAnswerAt = 0
   linesSinceSave = 0
   resetSegmentation()
+  clearScreenContextCache()
   meetingStartedAt = Date.now()
   meetingId = createMeetingId(meetingStartedAt)
   selfName = 'You'
@@ -186,6 +224,7 @@ export async function startMeeting(): Promise<MeetingState> {
   refreshNotes()
   createMeetingWindow()
   showMeetingWindow({ reposition: true })
+  enableMeetingHotkeys()
   persistNotes()
   emit()
 
@@ -226,6 +265,7 @@ export async function startMeeting(): Promise<MeetingState> {
 }
 
 export function stopMeeting(): MeetingState {
+  disableMeetingHotkeys()
   stopSystemPolling(true)
   stopAudioCapture()
   stopMicBuffer()
@@ -530,6 +570,11 @@ function applyTranscribeResult(job: TranscribeJob, raw: string): void {
 
   const lineId = openForThis?.lineId ?? `t-${Date.now()}-${job.source}-${job.segmentId}`
   const at = lines.find((line) => line.id === lineId)?.at ?? Date.now()
+
+  if (usable && job.source === 'them' && looksLikeQuestion(text)) {
+    // Someone is asking something: read the screen now so an answer doesn't wait on it.
+    void prefetchScreenContext()
+  }
 
   if (job.kind === 'partial') {
     if (!usable) {

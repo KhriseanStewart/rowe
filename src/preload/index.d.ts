@@ -85,6 +85,8 @@ type MeetingState = {
   progress?: string
   meetingId?: string
   notes?: MeetingNote[]
+  hotkeys?: Array<{ action: string; label: string; description: string }>
+  hotkeyWarning?: string
 }
 
 type SnipGain = {
@@ -248,6 +250,7 @@ declare global {
       sendMeetingMicChunk: (samples: number[] | Int16Array) => Promise<void>
       answerMeeting: () => Promise<void>
       clearMeetingAnswer: () => Promise<MeetingState>
+      setMeetingFocusable: (focusable: boolean) => Promise<void>
       listMeetingNotes: () => Promise<MeetingNote[]>
       searchMeetingNotes: (query: string) => Promise<MeetingNote[]>
       openMeetingNote: (id: string) => Promise<MeetingNoteDetail | undefined>
@@ -463,6 +466,7 @@ declare global {
       onCompanionStatus: (listener: (active: boolean) => void) => () => void
       onJarvisState: (listener: (state: JarvisState) => void) => () => void
       onMeetingState: (listener: (state: MeetingState) => void) => () => void
+      onMeetingScroll: (listener: (direction: 'up' | 'down') => void) => () => void
     }
   }
 }

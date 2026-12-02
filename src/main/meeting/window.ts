@@ -31,7 +31,10 @@ export function createMeetingWindow(): BrowserWindow {
     skipTaskbar: true,
     alwaysOnTop: true,
     fullscreenable: false,
-    focusable: true,
+    // Not focusable by default: clicking the overlay (Answer, Mic, a transcript line)
+    // must not pull keyboard focus away from the call. The Notes tab, which has a
+    // search box, switches focus on via setMeetingWindowFocusable(true).
+    focusable: false,
     transparent: !opaque,
     hasShadow: true,
     backgroundColor: opaque ? '#141416' : '#00000000',
@@ -79,7 +82,8 @@ export function showMeetingWindow(options?: { reposition?: boolean }): void {
     win.restore()
   }
   if (!win.isVisible()) {
-    win.show()
+    // showInactive: appear on top without activating, so the call keeps focus.
+    win.showInactive()
   }
   win.moveTop()
 }
@@ -88,6 +92,34 @@ export function hideMeetingWindow(): void {
   if (meetingWindow && !meetingWindow.isDestroyed()) {
     meetingWindow.hide()
   }
+}
+
+/** Hotkey: hide the overlay if it's showing, otherwise bring it back where it was. */
+export function toggleMeetingWindow(): void {
+  if (meetingWindow && !meetingWindow.isDestroyed() && meetingWindow.isVisible()) {
+    meetingWindow.hide()
+    return
+  }
+  showMeetingWindow({ reposition: false })
+}
+
+/** Allow keyboard focus (Notes tab search) or give it up (Live tab). */
+export function setMeetingWindowFocusable(focusable: boolean): void {
+  if (!meetingWindow || meetingWindow.isDestroyed()) {
+    return
+  }
+  meetingWindow.setFocusable(focusable)
+  if (focusable) {
+    meetingWindow.focus()
+  }
+}
+
+/** Hotkey: scroll the overlay's answer (or transcript) without focusing it. */
+export function sendMeetingScroll(direction: 'up' | 'down'): void {
+  if (!meetingWindow || meetingWindow.isDestroyed()) {
+    return
+  }
+  meetingWindow.webContents.send('meeting:scroll', direction)
 }
 
 export function closeMeetingWindow(): void {
