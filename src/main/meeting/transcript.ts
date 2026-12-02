@@ -83,6 +83,24 @@ export function appendFinalLine(
   return [...lines, { id: `t-${at}-${lines.length}`, text: cleaned, at, speaker, partial: false }]
 }
 
+/** Replace the line with the same id in place, or append it if it's new. */
+export function upsertTranscriptLine(
+  lines: TranscriptLine[],
+  line: TranscriptLine
+): TranscriptLine[] {
+  const index = lines.findIndex((item) => item.id === line.id)
+  if (index === -1) {
+    return [...lines, line]
+  }
+  const next = lines.slice()
+  next[index] = line
+  return next
+}
+
+export function removeTranscriptLine(lines: TranscriptLine[], id: string): TranscriptLine[] {
+  return lines.some((line) => line.id === id) ? lines.filter((line) => line.id !== id) : lines
+}
+
 export function speakerLabel(speaker: TranscriptSpeaker | undefined, selfName?: string): string {
   if (speaker === 'you') {
     return selfName?.trim() || 'You'

@@ -90,7 +90,9 @@ export function latestThemQuestion(
 ): TranscriptLine | undefined {
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i]
-    if (line.speaker === 'you' || answeredIds.has(line.id)) {
+    // Skip in-progress lines: they may still change, and they keep their id when
+    // finalized, so answering one early would mark the finished question answered.
+    if (line.speaker === 'you' || line.partial || answeredIds.has(line.id)) {
       continue
     }
     if (looksLikeQuestion(line.text)) {

@@ -89,9 +89,12 @@ function Meeting(): React.JSX.Element {
     })
   }, [])
 
+  // Follow the newest line, including live (partial) text growing in place. Keyed on
+  // the last line rather than the count, which stops changing once the view is capped.
+  const lastLine = state.lines[state.lines.length - 1]
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [state.lines.length])
+  }, [lastLine?.id, lastLine?.text])
 
   useEffect(() => {
     const node = shellRef.current
@@ -376,11 +379,12 @@ function Meeting(): React.JSX.Element {
                         <li key={line.id}>
                           <button
                             type="button"
+                            aria-busy={line.partial || undefined}
                             className={`w-full rounded-md px-2 py-1.5 text-left text-[13px] leading-snug ${
                               selected
                                 ? 'bg-agent-accent/20 text-agent-text'
                                 : 'text-agent-text-soft hover:bg-agent-fill hover:text-agent-text'
-                            }`}
+                            } ${line.partial ? 'italic opacity-70' : ''}`}
                             onClick={() => void window.api.selectMeetingLine(line.id)}
                           >
                             {label ? (
@@ -395,6 +399,7 @@ function Meeting(): React.JSX.Element {
                               </span>
                             ) : null}
                             {line.text}
+                            {line.partial ? '…' : null}
                           </button>
                         </li>
                       )

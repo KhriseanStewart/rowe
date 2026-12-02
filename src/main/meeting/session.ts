@@ -12,14 +12,7 @@ import {
   writeWavPcm16
 } from './audio-capture'
 import { buildMeetingFileContext } from './files'
-import {
-  isMicReceiving,
-  micFilledMs,
-  pushMicPcm16,
-  readRecentMic,
-  startMicBuffer,
-  stopMicBuffer
-} from './mic-buffer'
+import { isMicReceiving, pushMicPcm16, startMicBuffer, stopMicBuffer } from './mic-buffer'
 import {
   createMeetingId,
   defaultMeetingTitle,
@@ -32,8 +25,16 @@ import {
   type MeetingNoteDetail
 } from './notes'
 import { latestThemQuestion } from './prompt'
-import { appendFinalLine, type TranscriptLine, type TranscriptSpeaker } from './transcript'
-import { hasSpeech } from './vad'
+import { SpeechSegmenter, type SegmentEvent } from './segmenter'
+import { TranscribeQueue, type TranscribeJob } from './transcribe-queue'
+import {
+  cleanTranscriptText,
+  isUsableTranscript,
+  removeTranscriptLine,
+  upsertTranscriptLine,
+  type TranscriptLine,
+  type TranscriptSpeaker
+} from './transcript'
 import { ensureWhisperModel, transcribePcmFloat32, transcribeWavFile } from './whisper'
 import { getGithubProfile } from '../github'
 import { getActiveUserId, getUserProfile } from '../users'
@@ -65,10 +66,12 @@ export type MeetingState = {
   notes?: MeetingNote[]
 }
 
-const TICK_MS = 4500
-const WINDOW_MS = 6000
-/** Slightly longer mic window helps accent decoding with more phonetic context. */
-const MIC_WINDOW_MS = 8000
+/** How often new system audio is pulled into the segmenter. */
+const SYSTEM_POLL_MS = 200
+/** Lines sent to the overlay; the full transcript is kept in memory and in notes. */
+const LIVE_LINES = 200
+/** On stop, wait this long for queued speech to finish transcribing. */
+const STOP_DRAIN_MS = 20_000
 const AUTO_ANSWER_COOLDOWN_MS = 6000
 const NOTES_SAVE_EVERY_LINES = 2
 
@@ -86,8 +89,17 @@ let question = ''
 let status: MeetingState['status'] = 'idle'
 let error: string | undefined
 let progress: string | undefined
-let tickTimer: ReturnType<typeof setInterval> | undefined
-let busy = false
+let systemPollTimer: ReturnType<typeof setInterval> | undefined
+let systemLastReadAt = 0
+let segmenters: Record<TranscriptSpeaker, SpeechSegmenter> = {
+  them: new SpeechSegmenter(),
+  you: new SpeechSegmenter()
+}
+/** The in-progress (partial) line per speaker, tied to the segment it shows. */
+let openLines: Partial<Record<TranscriptSpeaker, { lineId: string; segmentId: number }>> = {}
+const transcribeQueue = new TranscribeQueue(runTranscribeJob, applyTranscribeResult, (job, err) =>
+  console.error(`[rowe] meeting transcribe (${job.source} ${job.kind})`, err)
+)
 let meetingId: string | undefined
 let meetingStartedAt = 0
 let answers: Array<{ question: string; answer: string; at: number }> = []
@@ -128,7 +140,7 @@ export function getMeetingState(): MeetingState {
     micEnabled,
     autoAnswer,
     selfName,
-    lines: [...lines],
+    lines: lines.slice(-LIVE_LINES),
     files: [...files],
     selectedId,
     answer,
@@ -166,6 +178,7 @@ export async function startMeeting(): Promise<MeetingState> {
   answeredQuestionIds = new Set()
   lastAutoAnswerAt = 0
   linesSinceSave = 0
+  resetSegmentation()
   meetingStartedAt = Date.now()
   meetingId = createMeetingId(meetingStartedAt)
   selfName = 'You'
@@ -197,7 +210,7 @@ export async function startMeeting(): Promise<MeetingState> {
     status = 'listening'
     progress = undefined
     persistNotes()
-    startTick()
+    startSystemPolling()
     emit()
   } catch (err) {
     preparing = false
@@ -213,11 +226,11 @@ export async function startMeeting(): Promise<MeetingState> {
 }
 
 export function stopMeeting(): MeetingState {
-  stopTick()
+  stopSystemPolling(true)
   stopAudioCapture()
   stopMicBuffer()
+  flushSegmenter('you')
   const finishedId = meetingId
-  const shouldSummarize = Boolean(finishedId && (lines.length >= 2 || answers.length >= 1))
   if (meetingId) {
     persistNotes(true)
   }
@@ -232,15 +245,27 @@ export function stopMeeting(): MeetingState {
   hideMeetingWindow()
   refreshNotes()
   emit()
-  if (shouldSummarize && finishedId) {
-    void import('./summary').then(({ summarizeMeetingNote }) =>
-      summarizeMeetingNote(finishedId, nameForSummary).then((result) => {
-        if (result.ok) {
-          refreshNotes()
-          emit()
-        }
-      })
-    )
+  if (finishedId) {
+    // Let speech that was still being transcribed land in the notes, then summarize.
+    void transcribeQueue.drain(STOP_DRAIN_MS).then(() => {
+      if (meetingId !== finishedId) {
+        return // a new meeting started meanwhile; its reset discarded the leftovers
+      }
+      dropOpenPartialLines()
+      persistNotes(true)
+      const finalLines = lines.filter((line) => !line.partial)
+      if (finalLines.length < 2 && answers.length < 1) {
+        return
+      }
+      void import('./summary').then(({ summarizeMeetingNote }) =>
+        summarizeMeetingNote(finishedId, nameForSummary).then((result) => {
+          if (result.ok) {
+            refreshNotes()
+            emit()
+          }
+        })
+      )
+    })
   }
   return getMeetingState()
 }
@@ -255,7 +280,7 @@ export function setListening(on: boolean): MeetingState {
         startMicBuffer()
         listening = true
         status = answer ? 'answered' : 'listening'
-        startTick()
+        startSystemPolling()
         emit()
       })
       .catch((err) => {
@@ -264,9 +289,10 @@ export function setListening(on: boolean): MeetingState {
         emit()
       })
   } else {
-    stopTick()
+    stopSystemPolling(true)
     stopAudioCapture()
     stopMicBuffer()
+    flushSegmenter('you')
     listening = false
     status = answer ? 'answered' : 'idle'
     persistNotes()
@@ -279,6 +305,7 @@ export function setMicEnabled(on: boolean): MeetingState {
   micEnabled = on
   if (!on) {
     stopMicBuffer()
+    flushSegmenter('you')
   } else if (listening) {
     startMicBuffer()
   }
@@ -300,6 +327,7 @@ export function ingestMicChunk(samples: ArrayLike<number>): void {
     startMicBuffer()
   }
   pushMicPcm16(samples)
+  enqueueSegments('you', segmenters.you.push(samples))
 }
 
 export function selectTranscriptLine(id?: string): MeetingState {
@@ -383,78 +411,86 @@ export async function summarizeNote(
   return result
 }
 
-function startTick(): void {
-  stopTick()
-  tickTimer = setInterval(() => {
-    void tickTranscribe()
-  }, TICK_MS)
+/**
+ * Live transcription pipeline:
+ *   system audio (polled) ─┐
+ *                          ├─> SpeechSegmenter per speaker ─> TranscribeQueue ─> lines
+ *   mic chunks (pushed) ───┘
+ * Each stretch of speech is transcribed exactly once as a `final` when the speaker
+ * pauses; `partial` snapshots fill a live line while they're still talking.
+ */
+function resetSegmentation(): void {
+  stopSystemPolling(false)
+  transcribeQueue.clear()
+  segmenters = { them: new SpeechSegmenter(), you: new SpeechSegmenter() }
+  openLines = {}
 }
 
-function stopTick(): void {
-  if (tickTimer) {
-    clearInterval(tickTimer)
-    tickTimer = undefined
+function startSystemPolling(): void {
+  stopSystemPolling(false)
+  systemLastReadAt = Date.now()
+  systemPollTimer = setInterval(pollSystemAudio, SYSTEM_POLL_MS)
+}
+
+/** Stop pulling system audio; with `flush`, take the last slice and finish open speech. */
+function stopSystemPolling(flush: boolean): void {
+  if (systemPollTimer) {
+    clearInterval(systemPollTimer)
+    systemPollTimer = undefined
+  }
+  if (flush) {
+    pollSystemAudio()
+    flushSegmenter('them')
   }
 }
 
-async function tickTranscribe(): Promise<void> {
-  if (!active || !listening || busy) {
+/**
+ * Pull the system audio captured since the last poll into the "them" segmenter.
+ * The capture buffer is a rolling window that only supports "read the last N ms",
+ * so we read exactly the wall-clock time elapsed since the previous read.
+ */
+function pollSystemAudio(): void {
+  const now = Date.now()
+  const elapsed = now - systemLastReadAt
+  if (elapsed <= 0) {
     return
   }
-  busy = true
-  try {
-    const promptBase = {
-      selfName,
-      recentLines: lines.slice(-8).map((line) => ({ speaker: line.speaker, text: line.text }))
-    }
-    const systemStatus = audioStatus()
-    if (systemStatus.filledMs >= 1200) {
-      const text = await transcribeBytes(readRecentAudio(WINDOW_MS), {
-        ...promptBase,
-        speaker: 'them'
-      })
-      if (text) {
-        pushLine(text, 'them')
-      }
-    }
+  systemLastReadAt = now
+  const filled = audioStatus().filledMs
+  if (filled <= 0) {
+    return
+  }
+  const bytes = readRecentAudio(Math.min(elapsed, filled))
+  if (bytes.byteLength < 2) {
+    return
+  }
+  enqueueSegments('them', segmenters.them.push(pcm16FromWavOrPcm(bytes)))
+}
 
-    if (micEnabled && micFilledMs() >= 1200) {
-      const pcm = readRecentMic(MIC_WINDOW_MS)
-      if (hasSpeech(pcm)) {
-        const text = await transcribePcm(pcm, {
-          ...promptBase,
-          speaker: 'you'
-        })
-        if (text) {
-          pushLine(text, 'you')
-        }
-      }
-    }
+function flushSegmenter(source: TranscriptSpeaker): void {
+  enqueueSegments(source, segmenters[source].flush())
+}
 
-    maybeAutoAnswer()
-  } catch (err) {
-    console.error('[rowe] meeting transcribe', err)
-  } finally {
-    busy = false
+function enqueueSegments(source: TranscriptSpeaker, events: SegmentEvent[]): void {
+  for (const event of events) {
+    transcribeQueue.enqueue({
+      source,
+      kind: event.type,
+      segmentId: event.segmentId,
+      pcm: event.pcm
+    })
   }
 }
 
-async function transcribeBytes(
-  bytes: Uint8Array,
-  promptInput?: {
-    speaker?: TranscriptSpeaker
-    selfName?: string
-    recentLines?: Array<{ speaker?: TranscriptSpeaker; text: string }>
-  }
-): Promise<string> {
-  if (bytes.byteLength < 3200) {
-    return ''
-  }
-  const pcm = pcm16FromWavOrPcm(bytes)
-  if (!hasSpeech(pcm)) {
-    return ''
-  }
-  return transcribePcm(pcm, promptInput)
+function runTranscribeJob(job: TranscribeJob): Promise<string> {
+  return transcribePcm(job.pcm, {
+    selfName,
+    speaker: job.source,
+    recentLines: lines
+      .filter((line) => !line.partial)
+      .slice(-8)
+      .map((line) => ({ speaker: line.speaker, text: line.text }))
+  })
 }
 
 async function transcribePcm(
@@ -479,17 +515,62 @@ async function transcribePcm(
   }
 }
 
-function pushLine(text: string, speaker: TranscriptSpeaker): void {
-  lines = appendFinalLine(lines, text, Date.now(), speaker)
-  if (lines.length > 200) {
-    lines = lines.slice(-160)
+/** Put a transcription result into the transcript: update the live line or finalize it. */
+function applyTranscribeResult(job: TranscribeJob, raw: string): void {
+  const text = cleanTranscriptText(raw)
+  const usable = isUsableTranscript(text)
+  const open = openLines[job.source]
+  const openForThis = open && open.segmentId === job.segmentId ? open : undefined
+
+  if (open && !openForThis && job.kind === 'partial') {
+    // A live line left over from an earlier segment can't be finalized any more.
+    lines = removeTranscriptLine(lines, open.lineId)
+    delete openLines[job.source]
   }
+
+  const lineId = openForThis?.lineId ?? `t-${Date.now()}-${job.source}-${job.segmentId}`
+  const at = lines.find((line) => line.id === lineId)?.at ?? Date.now()
+
+  if (job.kind === 'partial') {
+    if (!usable) {
+      return
+    }
+    lines = upsertTranscriptLine(lines, {
+      id: lineId,
+      text,
+      at,
+      speaker: job.source,
+      partial: true
+    })
+    openLines[job.source] = { lineId, segmentId: job.segmentId }
+    emit()
+    return
+  }
+
+  if (openForThis) {
+    delete openLines[job.source]
+  }
+  if (!usable) {
+    if (openForThis) {
+      lines = removeTranscriptLine(lines, openForThis.lineId)
+      emit()
+    }
+    return
+  }
+  lines = upsertTranscriptLine(lines, { id: lineId, text, at, speaker: job.source, partial: false })
   linesSinceSave += 1
   if (linesSinceSave >= NOTES_SAVE_EVERY_LINES) {
     persistNotes()
     linesSinceSave = 0
   }
   emit()
+  maybeAutoAnswer()
+}
+
+/** Remove live lines that never got a final (e.g. after stopping). */
+function dropOpenPartialLines(): void {
+  lines = lines.filter((line) => !line.partial)
+  openLines = {}
 }
 
 function maybeAutoAnswer(): void {
@@ -520,7 +601,8 @@ function persistNotes(final = false): void {
       title: defaultMeetingTitle(meetingStartedAt),
       startedAt: meetingStartedAt,
       endedAt: final ? Date.now() : undefined,
-      lines,
+      // The whole meeting (only the overlay view is capped), minus in-progress lines.
+      lines: lines.filter((line) => !line.partial),
       files,
       answers
     })
