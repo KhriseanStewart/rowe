@@ -11,6 +11,7 @@ import {
 } from 'fs'
 import { basename, dirname, isAbsolute, normalize, resolve, sep } from 'path'
 import { BrowserWindow, dialog, type MessageBoxOptions } from 'electron'
+import { isBlockedShellCommand, shellInvocation, shellToolHint, targetsProtectedPath } from './shell-runner'
 
 const execFileAsync = promisify(execFile)
 import { getWorkspaceRoots, isPathGranted, requestTrayFileAccess, withFolderAccess } from './local-folder'
@@ -59,7 +60,7 @@ export const FS_TOOL_POLICY = [
   '- mkdir { "path": "..." }',
   '- delete_path { "path": "..." }',
   '- path_exists { "path": "..." }',
-  '- run_shell { "command": "bash -lc style command", "cwd"?: "project/subdir" } — non-admin only; blocked: sudo/su/pkexec and paths outside granted folders',
+  shellToolHint(),
   'Always use a rowe-tool JSON fence (preferred). Do not narrate tool calls as XML tags in the reply. Loose forms like [read_file(path=\'...\')] are also accepted but fences are more reliable.',
   'Emit tools as:',
   '```rowe-tool',
@@ -509,8 +510,6 @@ async function existsTool(
 
 
 const SHELL_TIMEOUT_MS = 60_000
-const BLOCKED_SHELL = /\b(sudo|pkexec|doas|su\b|chmod\s+[0-7]{3,4}\s+\/|chown\s+|launchctl|diskutil|csrutil|nvram|kextload|dscl|systemsetup)\b/i
-const BLOCKED_PATH = /(?:^|\s)(\/etc|\/System|\/private\/var|\/usr\/sbin|\/sbin)(?:\/|\s|$)/
 
 
 async function patchFileTool(
@@ -556,14 +555,14 @@ async function runShellTool(
   if (!trimmed) {
     return { name: 'run_shell', ok: false, summary: 'Empty shell command' }
   }
-  if (BLOCKED_SHELL.test(trimmed) || /\|\s*sudo\b/i.test(trimmed)) {
+  if (isBlockedShellCommand(trimmed)) {
     return {
       name: 'run_shell',
       ok: false,
       summary: 'Blocked: admin / privilege-escalation commands are not allowed.'
     }
   }
-  if (BLOCKED_PATH.test(trimmed) && !getWorkspaceRoots().some((root) => trimmed.includes(root))) {
+  if (targetsProtectedPath(trimmed) && !getWorkspaceRoots().some((root) => trimmed.includes(root))) {
     return {
       name: 'run_shell',
       ok: false,
@@ -583,12 +582,14 @@ async function runShellTool(
   const approved = await confirmAiAction('run_shell', `${trimmed}\n\nIn folder: ${cwd}`, opts?.sender)
   if (!approved) return deniedResult('run_shell', `run: ${trimmed.slice(0, 80)}`, cwd)
 
+  const shell = shellInvocation(trimmed)
   try {
     const { stdout, stderr } = await withFolderAccess(cwd, async () =>
-      execFileAsync('/bin/bash', ['-lc', trimmed], {
+      execFileAsync(shell.file, shell.args, {
         cwd,
         timeout: SHELL_TIMEOUT_MS,
         maxBuffer: 2_000_000,
+        windowsHide: true,
         env: sanitizedShellEnv()
       })
     )
