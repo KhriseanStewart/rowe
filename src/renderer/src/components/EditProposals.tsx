@@ -131,7 +131,12 @@ function EditCard({ edit, compact }: { edit: ChatFileEdit; compact?: boolean }):
               >
                 {busy ? 'Applying…' : 'Accept'}
               </button>
-              <button type="button" className="edit-btn edit-btn-decline" disabled={busy} onClick={decline}>
+              <button
+                type="button"
+                className="edit-btn edit-btn-decline"
+                disabled={busy}
+                onClick={decline}
+              >
                 Decline
               </button>
             </>
@@ -155,9 +160,7 @@ function EditCard({ edit, compact }: { edit: ChatFileEdit; compact?: boolean }):
       </div>
 
       {error ? <p className="edit-card-error">{error}</p> : null}
-      {writtenPath ? (
-        <p className="edit-card-wrote break-all">Wrote {writtenPath}</p>
-      ) : null}
+      {writtenPath ? <p className="edit-card-wrote break-all">Wrote {writtenPath}</p> : null}
     </article>
   )
 }

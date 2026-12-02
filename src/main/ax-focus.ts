@@ -38,7 +38,9 @@ function createFocuser(): () => boolean {
   const AXUIElementSetAttributeValue = ax.func(
     'int AXUIElementSetAttributeValue(void *element, void *attribute, void *value)'
   )
-  const AXUIElementPerformAction = ax.func('int AXUIElementPerformAction(void *element, void *action)')
+  const AXUIElementPerformAction = ax.func(
+    'int AXUIElementPerformAction(void *element, void *action)'
+  )
   const CFStringCreateWithCString = cf.func(
     'void * CFStringCreateWithCString(void *alloc, const char *value, uint32 encoding)'
   )
@@ -150,7 +152,11 @@ function createFocuser(): () => boolean {
       }
       nodes += 1
       const role = readString(element, roleAttr)
-      const hint = [readString(element, titleAttr), readString(element, descAttr), readString(element, placeholderAttr)]
+      const hint = [
+        readString(element, titleAttr),
+        readString(element, descAttr),
+        readString(element, placeholderAttr)
+      ]
         .join(' ')
         .trim()
       if (SKIP_HINT.test(hint) && !/reply(?! all)/i.test(hint)) {
@@ -167,7 +173,11 @@ function createFocuser(): () => boolean {
         return
       }
       if (BUTTON_ROLES.has(role) && REPLY_HINT.test(hint) && hint.length < 48) {
-        candidates.push({ element, score: /reply|respond|comment/i.test(hint) ? 80 : 40, kind: 'button' })
+        candidates.push({
+          element,
+          score: /reply|respond|comment/i.test(hint) ? 80 : 40,
+          kind: 'button'
+        })
       }
       if (FIELD_ROLES.has(role)) {
         const score = REPLY_HINT.test(hint) ? 100 : 30
@@ -188,11 +198,15 @@ function createFocuser(): () => boolean {
 
     try {
       visit(window, 0)
-      const buttons = candidates.filter((item) => item.kind === 'button').sort((a, b) => b.score - a.score)
+      const buttons = candidates
+        .filter((item) => item.kind === 'button')
+        .sort((a, b) => b.score - a.score)
       if (buttons[0] && focus(buttons[0].element)) {
         return true
       }
-      const fields = candidates.filter((item) => item.kind === 'field').sort((a, b) => b.score - a.score)
+      const fields = candidates
+        .filter((item) => item.kind === 'field')
+        .sort((a, b) => b.score - a.score)
       return Boolean(fields[0] && focus(fields[0].element))
     } finally {
       CFRelease(window)

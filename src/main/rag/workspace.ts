@@ -2,7 +2,13 @@ import { existsSync, readdirSync } from 'fs'
 import { basename, join } from 'path'
 import { getWorkspaceRoots, withFolderAccess } from '../local-folder'
 import { ensureLocalProject, listProjects, type StoredProject } from './projects'
-import { extractNameQueries, normalizeName, scoreNameMatch, contextualMatchBoost, isSdkNoisePath } from './workspace-match'
+import {
+  extractNameQueries,
+  normalizeName,
+  scoreNameMatch,
+  contextualMatchBoost,
+  isSdkNoisePath
+} from './workspace-match'
 
 export { extractNameQueries, scoreNameMatch } from './workspace-match'
 
@@ -244,7 +250,6 @@ function isProjectDir(dir: string): boolean {
   }
 }
 
-
 /** True when the user is asking Rowe to survey/check local folders or projects on disk. */
 export function wantsWorkspaceInventory(question: string): boolean {
   const q = question.toLowerCase()
@@ -257,7 +262,9 @@ export function wantsWorkspaceInventory(question: string): boolean {
       q
     )
   const pathish =
-    /(?:^|[\s"`'])(?:~\/|\/Users\/|\/home\/|[A-Za-z]:\\|[a-z0-9._-]+\/[a-z0-9._/-]+)/i.test(question)
+    /(?:^|[\s"`'])(?:~\/|\/Users\/|\/home\/|[A-Za-z]:\\|[a-z0-9._-]+\/[a-z0-9._/-]+)/i.test(
+      question
+    )
   const broad =
     /\bmy projects\b|\bprojects on my\b|\bon (?:this|my) (?:machine|computer|device)\b|\bwhat(?:'s|s) on (?:this|my)\b/.test(
       q
@@ -283,7 +290,10 @@ export async function buildWorkspaceInventoryContext(question: string): Promise<
   let projects = discovered
   if (pathHints.length) {
     const filtered = discovered.filter((project) =>
-      pathHints.some((hint) => project.path.toLowerCase().includes(hint) || project.name.toLowerCase().includes(hint))
+      pathHints.some(
+        (hint) =>
+          project.path.toLowerCase().includes(hint) || project.name.toLowerCase().includes(hint)
+      )
     )
     if (filtered.length) projects = filtered
   }
@@ -301,7 +311,9 @@ export async function buildWorkspaceInventoryContext(question: string): Promise<
   return [
     'Local workspace inventory (scanned from folders the user already granted Rowe):',
     `Granted roots: ${roots.join(', ')}`,
-    pathHints.length ? `Filtered by path/name hints from the question: ${pathHints.join(', ')}` : '',
+    pathHints.length
+      ? `Filtered by path/name hints from the question: ${pathHints.join(', ')}`
+      : '',
     `Found ${discovered.length} project folder(s)${pathHints.length ? ` (${capped.length} matched hints)` : ''}; showing up to ${capped.length}:`,
     ...lines,
     capped.length < discovered.length && !pathHints.length
@@ -318,7 +330,7 @@ function extractPathHints(question: string): string[] {
   for (const match of question.matchAll(
     /(?:~\/|\/Users\/[^\s"'`]+|\/home\/[^\s"'`]+|[A-Za-z]:\\[^\s"'`]+|[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)+)/g
   )) {
-    const value = match[0].replace(/^[~\/]+/, '').toLowerCase()
+    const value = match[0].replace(/^[~/]+/, '').toLowerCase()
     if (value.length >= 2) hints.add(value)
   }
   // Bare folder tokens that often name a parent (React, node, projects, rowe)
@@ -326,17 +338,50 @@ function extractPathHints(question: string): string[] {
     const token = match[1]
     const lower = token.toLowerCase()
     if (HARD_INVENTORY_STOP.has(lower)) continue
-    if (/^(check|list|scan|search|find|look|show|folder|project|projects|apps?|code)$/i.test(token)) continue
+    if (/^(check|list|scan|search|find|look|show|folder|project|projects|apps?|code)$/i.test(token))
+      continue
     hints.add(lower)
   }
   return [...hints].slice(0, 12)
 }
 
 const HARD_INVENTORY_STOP = new Set([
-  'the', 'and', 'for', 'from', 'with', 'what', 'which', 'this', 'that', 'your', 'mine',
-  'please', 'could', 'would', 'should', 'about', 'into', 'under', 'over', 'here', 'there',
-  'local', 'machine', 'computer', 'device', 'disk', 'folder', 'folders', 'directory',
-  'directories', 'workspace', 'codebase', 'structure', 'stack', 'stacks', 'known'
+  'the',
+  'and',
+  'for',
+  'from',
+  'with',
+  'what',
+  'which',
+  'this',
+  'that',
+  'your',
+  'mine',
+  'please',
+  'could',
+  'would',
+  'should',
+  'about',
+  'into',
+  'under',
+  'over',
+  'here',
+  'there',
+  'local',
+  'machine',
+  'computer',
+  'device',
+  'disk',
+  'folder',
+  'folders',
+  'directory',
+  'directories',
+  'workspace',
+  'codebase',
+  'structure',
+  'stack',
+  'stacks',
+  'known'
 ])
 
 function detectStackLabel(dir: string): string {

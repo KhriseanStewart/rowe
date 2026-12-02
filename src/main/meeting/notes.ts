@@ -1,12 +1,5 @@
 import { app } from 'electron'
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-  unlinkSync
-} from 'fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import type { TranscriptLine } from './transcript'
 import { recentTranscriptText } from './transcript'
@@ -193,7 +186,9 @@ export function deleteMeetingNote(id: string): boolean {
 function toNoteSummary(stored: StoredMeeting, path: string): MeetingNote {
   const preview =
     (stored.summary || '').replace(/\s+/g, ' ').trim().slice(0, 180) ||
-    recentTranscriptText(stored.lines ?? [], 180).replace(/\s+/g, ' ').trim() ||
+    recentTranscriptText(stored.lines ?? [], 180)
+      .replace(/\s+/g, ' ')
+      .trim() ||
     stored.answers?.[0]?.question ||
     'No transcript yet'
   return {

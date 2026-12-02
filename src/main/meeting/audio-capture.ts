@@ -26,7 +26,9 @@ async function loadBuffer(): Promise<SystemAudioBufferLike> {
   try {
     const mod = (await import('@maliant-technologies/node-system-audio')) as {
       SystemAudioBuffer: new (opts?: { retentionSeconds?: number }) => SystemAudioBufferLike
-      default?: { SystemAudioBuffer: new (opts?: { retentionSeconds?: number }) => SystemAudioBufferLike }
+      default?: {
+        SystemAudioBuffer: new (opts?: { retentionSeconds?: number }) => SystemAudioBufferLike
+      }
     }
     const Ctor = mod.SystemAudioBuffer ?? mod.default?.SystemAudioBuffer
     if (!Ctor) {
@@ -36,9 +38,7 @@ async function loadBuffer(): Promise<SystemAudioBufferLike> {
     return buffer
   } catch (error) {
     loadError =
-      error instanceof Error
-        ? error.message
-        : 'Failed to load system audio capture module'
+      error instanceof Error ? error.message : 'Failed to load system audio capture module'
     throw new Error(loadError)
   }
 }
@@ -104,7 +104,13 @@ export function readRecentAudio(ms: number): Uint8Array {
 }
 
 export function pcm16FromWavOrPcm(bytes: Uint8Array): Int16Array {
-  if (bytes.length >= 44 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) {
+  if (
+    bytes.length >= 44 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46
+  ) {
     // WAV: skip 44-byte header when present
     const data = bytes.subarray(44)
     return new Int16Array(data.buffer, data.byteOffset, Math.floor(data.byteLength / 2))

@@ -80,16 +80,10 @@ export function appendFinalLine(
       { id: last.id, text: cleaned, at, speaker: speaker ?? last.speaker, partial: false }
     ]
   }
-  return [
-    ...lines,
-    { id: `t-${at}-${lines.length}`, text: cleaned, at, speaker, partial: false }
-  ]
+  return [...lines, { id: `t-${at}-${lines.length}`, text: cleaned, at, speaker, partial: false }]
 }
 
-export function speakerLabel(
-  speaker: TranscriptSpeaker | undefined,
-  selfName?: string
-): string {
+export function speakerLabel(speaker: TranscriptSpeaker | undefined, selfName?: string): string {
   if (speaker === 'you') {
     return selfName?.trim() || 'You'
   }

@@ -40,7 +40,10 @@ type RagAnswerInput = {
 }
 
 /** Keep recent user/assistant turns within a turn + char budget. */
-export function trimChatHistory(history: ChatTurn[] | undefined, limit = MAX_HISTORY_TURNS): ChatTurn[] {
+export function trimChatHistory(
+  history: ChatTurn[] | undefined,
+  limit = MAX_HISTORY_TURNS
+): ChatTurn[] {
   if (!history?.length) return []
   const cleaned = history
     .filter((turn) => (turn.role === 'user' || turn.role === 'assistant') && turn.content.trim())
@@ -82,9 +85,13 @@ export type LlmUsage = {
   costUsd: number
 }
 
-export async function answerWithRag(
-  input: RagAnswerInput
-): Promise<{ text: string; citations: RetrievedChunk[]; usage?: LlmUsage; edits?: ProposedFileEdit[]; toolResults?: FsToolResult[] }> {
+export async function answerWithRag(input: RagAnswerInput): Promise<{
+  text: string
+  citations: RetrievedChunk[]
+  usage?: LlmUsage
+  edits?: ProposedFileEdit[]
+  toolResults?: FsToolResult[]
+}> {
   const history = trimChatHistory(input.history)
   const subjectIds = input.subjectIds?.length ? input.subjectIds : []
   const referenceIds = input.referenceIds?.length
@@ -148,10 +155,7 @@ export async function answerWithRag(
   const extracted = extractProposedEdits(text)
   const toolNote =
     toolLog.length > 0
-      ? '\n\n' +
-        toolLog
-          .map((item) => `- ${item.ok ? '✓' : '✗'} ${item.summary}`)
-          .join('\n')
+      ? '\n\n' + toolLog.map((item) => `- ${item.ok ? '✓' : '✗'} ${item.summary}`).join('\n')
       : ''
   return {
     text: stripSafetyMeta((extracted.text + toolNote).trim()),
@@ -162,14 +166,18 @@ export async function answerWithRag(
   }
 }
 
-
 const TASK_FENCE = /```rowe-tasks[^\n]*\r?\n?([\s\S]*?)```/gi
 
-function extractTaskPlan(text: string): { text: string; tasks: Array<{ id: string; title: string }> } {
+function extractTaskPlan(text: string): {
+  text: string
+  tasks: Array<{ id: string; title: string }>
+} {
   const tasks: Array<{ id: string; title: string }> = []
   const cleaned = text.replace(TASK_FENCE, (_full, body: string) => {
     try {
-      const parsed = JSON.parse(String(body).trim()) as Array<{ id?: string; title?: string } | string>
+      const parsed = JSON.parse(String(body).trim()) as Array<
+        { id?: string; title?: string } | string
+      >
       if (!Array.isArray(parsed)) return _full
       parsed.forEach((item, index) => {
         if (typeof item === 'string') {
@@ -185,7 +193,6 @@ function extractTaskPlan(text: string): { text: string; tasks: Array<{ id: strin
   })
   return { text: cleaned.replace(/\n{3,}/g, '\n\n').trim(), tasks }
 }
-
 
 function wantsFileMutation(question: string): boolean {
   return /\b(add|edit|update|change|write|create|delete|remove|rename|fix|insert|comment|fix_file|create_file|make)\b/i.test(
@@ -203,7 +210,6 @@ function hasMutatingTool(results: FsToolResult[]): boolean {
         item.name === 'delete_path')
   )
 }
-
 
 function stripSafetyMeta(text: string): string {
   return text
@@ -293,7 +299,9 @@ async function runWithOptionalFsTools(
         continue
       }
       if (wantsFileMutation(input.question) && !hasMutatingTool(toolResults)) {
-        const lastRead = [...toolResults].reverse().find((item) => item.name === 'read_file' && item.ok && item.path)
+        const lastRead = [...toolResults]
+          .reverse()
+          .find((item) => item.name === 'read_file' && item.ok && item.path)
         reportAgentProgress({ phase: 'writing', message: 'Applying edit directly…' })
         const forced = await fulfillSimpleFileEdit(input.question, {
           preferHints,
@@ -316,7 +324,11 @@ async function runWithOptionalFsTools(
         }
       }
       reportAgentProgress({ phase: 'thinking', message: 'Finishing answer…' })
-      return { text: stripSafetyMeta(extracted.text || planned.text || pass.text), usage, toolResults }
+      return {
+        text: stripSafetyMeta(extracted.text || planned.text || pass.text),
+        usage,
+        toolResults
+      }
     }
 
     const executed: FsToolResult[] = []
@@ -373,7 +385,9 @@ async function runWithOptionalFsTools(
   }
 
   if (wantsFileMutation(input.question) && !hasMutatingTool(toolResults)) {
-    const lastRead = [...toolResults].reverse().find((item) => item.name === 'read_file' && item.ok && item.path)
+    const lastRead = [...toolResults]
+      .reverse()
+      .find((item) => item.name === 'read_file' && item.ok && item.path)
     reportAgentProgress({ phase: 'writing', message: 'Applying edit directly…' })
     const forced = await fulfillSimpleFileEdit(input.question, {
       preferHints,
@@ -459,7 +473,10 @@ async function orderedGateways(): Promise<Gateway[]> {
   const all = gateways()
   const ordered =
     preferred === 'openrouter'
-      ? [...all.filter((item) => item.name === 'OpenRouter'), ...all.filter((item) => item.name !== 'OpenRouter')]
+      ? [
+          ...all.filter((item) => item.name === 'OpenRouter'),
+          ...all.filter((item) => item.name !== 'OpenRouter')
+        ]
       : all
   const healthy: Gateway[] = []
   for (const gateway of ordered) {
@@ -484,8 +501,7 @@ async function orderedGateways(): Promise<Gateway[]> {
 }
 
 function gateways(): Gateway[] {
-  const openModel =
-    env('OPENROUTER_CHAT_MODEL') || env('RAG_CHAT_MODEL') || 'openrouter/free'
+  const openModel = env('OPENROUTER_CHAT_MODEL') || env('RAG_CHAT_MODEL') || 'openrouter/free'
   const omniModel = env('RAG_CHAT_MODEL') || env('OPENROUTER_CHAT_MODEL') || 'openai/gpt-4o-mini'
   const omniUrl = env('RAG_OMNIROUTE_BASE_URL')
   const omniKey = env('RAG_OMNIROUTE_API_KEY')
@@ -536,11 +552,7 @@ async function streamGateway(
       ? compressWithSnip(referenceBrief)
       : referenceBrief
     : ''
-  const excerpts = context
-    ? useSnip
-      ? compressWithSnip(context)
-      : context
-    : ''
+  const excerpts = context ? (useSnip ? compressWithSnip(context) : context) : ''
 
   const body = [
     `Question:\n${input.question}`,
@@ -574,11 +586,11 @@ async function streamGateway(
     : body
 
   const subjectRules = [
-    'A SUBJECT local project was resolved for this question (from the user\'s device folders).',
+    "A SUBJECT local project was resolved for this question (from the user's device folders).",
     'Answer from the subject codebase excerpts first — that is the project under review.',
     'Connected reference projects are ONLY for comparing past patterns (structure, packages, conventions).',
     'Agent attachments (PDFs, notes) are supplementary — do NOT invent product screens from attachments when the subject app is available.',
-    'If the user names a local app (e.g. Payemm), use that subject project\'s UI routes/screens/branding, not Flutter SDK samples or unrelated packages.',
+    "If the user names a local app (e.g. Payemm), use that subject project's UI routes/screens/branding, not Flutter SDK samples or unrelated packages.",
     'Never say you lack the codebase if subject excerpts are present.',
     'If the user misspelled the name, the resolution note is authoritative.',
     'When rating, reviewing, or writing manuals, base it on subject files, not reference projects or SDK demos.',
@@ -602,7 +614,7 @@ async function streamGateway(
     'When local folder or file access is needed, Rowe requests permission for the specific path through the app before this answer is generated; do not instruct the user to run /files or shell commands as the primary path.',
     'Never ask the user to run ls, Get-ChildItem, find, tree, or to paste directory listings for folders on their machine. If a local workspace inventory appears in context, use it. If inventory is missing and local files are needed, say Rowe needs folder access through the app — do not invent shell commands for the user.',
     'Prefer speed and small concrete steps; use deeper reasoning only when the task needs it.',
-    'When selected or reference projects are in context, reuse their patterns and APIs. Otherwise match the user\'s coding style from retrieved snippets and solid best practices.',
+    "When selected or reference projects are in context, reuse their patterns and APIs. Otherwise match the user's coding style from retrieved snippets and solid best practices.",
     'For multi-step work, break it into a short task list (rowe-tasks) then execute with tools.',
     'Keep answers concise and practical.'
   ]
@@ -631,7 +643,9 @@ async function streamGateway(
           useSnip && (hasReferences || hasSubject)
             ? 'Materials may be Snip-compressed for token savings; ask if a detail is missing.'
             : '',
-          input.liveContext ? 'Also use the live app/screen context. Be concise and ready to paste or reply.' : '',
+          input.liveContext
+            ? 'Also use the live app/screen context. Be concise and ready to paste or reply.'
+            : '',
           history.length
             ? 'Prior messages in this chat are included. Continue that conversation; resolve pronouns and follow-ups from history.'
             : ''

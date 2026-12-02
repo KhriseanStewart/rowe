@@ -57,10 +57,7 @@ export function looksLikeQuestion(text: string): boolean {
   return QUESTION_START.test(cleaned)
 }
 
-export function pickMeetingQuestion(
-  lines: TranscriptLine[],
-  selectedId?: string
-): string {
+export function pickMeetingQuestion(lines: TranscriptLine[], selectedId?: string): string {
   if (selectedId) {
     const selected = lines.find((line) => line.id === selectedId)
     if (selected?.text.trim()) {

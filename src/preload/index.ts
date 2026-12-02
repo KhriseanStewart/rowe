@@ -314,15 +314,13 @@ const api = {
   setTray: (enabled: boolean): Promise<AuthStatus> => ipcRenderer.invoke('tray:set', enabled),
   pickLocalFolder: (): Promise<{ path: string; bookmark?: string } | undefined> =>
     ipcRenderer.invoke('projects:pick-folder'),
-  requestTrayFileAccess: (
-    request?: {
-      question?: string
-      defaultPath?: string
-      targetLabel?: string
-      reason?: string
-      wantFile?: boolean
-    }
-  ): Promise<{ granted: boolean; path?: string; bookmark?: string }> =>
+  requestTrayFileAccess: (request?: {
+    question?: string
+    defaultPath?: string
+    targetLabel?: string
+    reason?: string
+    wantFile?: boolean
+  }): Promise<{ granted: boolean; path?: string; bookmark?: string }> =>
     ipcRenderer.invoke('tray:request-file-access', request),
   getTrayFileAccess: (): Promise<boolean> => ipcRenderer.invoke('tray:file-access'),
   exportDocumentPdf: (input: {
@@ -346,8 +344,10 @@ const api = {
   }): Promise<ReferenceProject> => ipcRenderer.invoke('projects:add-local', input),
   addGithubProject: (input: { repo: string; name?: string }): Promise<ReferenceProject> =>
     ipcRenderer.invoke('projects:add-github', input),
-  removeProject: (id: string): Promise<ReferenceProject[]> => ipcRenderer.invoke('projects:remove', id),
-  refreshProject: (id: string): Promise<ReferenceProject> => ipcRenderer.invoke('projects:refresh', id),
+  removeProject: (id: string): Promise<ReferenceProject[]> =>
+    ipcRenderer.invoke('projects:remove', id),
+  refreshProject: (id: string): Promise<ReferenceProject> =>
+    ipcRenderer.invoke('projects:refresh', id),
   selectProject: (id: string, selected: boolean): Promise<ReferenceProject[]> =>
     ipcRenderer.invoke('projects:select', id, selected),
   askRag: (
@@ -528,7 +528,8 @@ const api = {
     }
   },
   onCompanionStatus: (listener: (active: boolean) => void): (() => void) => {
-    const handler = (_event: unknown, payload: { active: boolean }): void => listener(payload.active)
+    const handler = (_event: unknown, payload: { active: boolean }): void =>
+      listener(payload.active)
     ipcRenderer.on('companion:status', handler)
     return () => {
       ipcRenderer.removeListener('companion:status', handler)

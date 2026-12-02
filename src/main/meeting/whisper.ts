@@ -4,12 +4,15 @@ import { get } from 'https'
 import { join } from 'path'
 import { pipeline } from 'stream/promises'
 import { cleanTranscriptText, isUsableTranscript } from './transcript'
-import { buildWhisperDecodeOptions, buildWhisperPrompt, type WhisperPromptInput } from './whisper-prompt'
+import {
+  buildWhisperDecodeOptions,
+  buildWhisperPrompt,
+  type WhisperPromptInput
+} from './whisper-prompt'
 
 // small.en is slower than base but much better on non-US accents.
 const MODEL_NAME = 'ggml-small.en.bin'
-const MODEL_URL =
-  'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin'
+const MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin'
 const MIN_MODEL_BYTES = 200_000_000
 
 type WhisperModule = {
@@ -26,9 +29,7 @@ export function whisperModelPath(): string {
   return join(app.getPath('userData'), 'whisper', MODEL_NAME)
 }
 
-export async function ensureWhisperModel(
-  onProgress?: (pct: number) => void
-): Promise<string> {
+export async function ensureWhisperModel(onProgress?: (pct: number) => void): Promise<string> {
   const dest = whisperModelPath()
   const dir = join(app.getPath('userData'), 'whisper')
   mkdirSync(dir, { recursive: true })

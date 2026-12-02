@@ -2,17 +2,10 @@ import { getCursorApiKey, sendCursorPrompt } from '../cursor'
 import { answerWithRag, ragIsConfigured } from '../rag/system-ai'
 import { selectedReadyProjects } from '../rag/projects'
 import { getSettings, planAllowsAskLocal, recordLocalPlanUsage } from '../settings'
-import {
-  getMeetingNote,
-  saveMeetingNoteSummary,
-  type MeetingNoteDetail
-} from './notes'
+import { getMeetingNote, saveMeetingNoteSummary, type MeetingNoteDetail } from './notes'
 import { recentTranscriptText, speakerLabel } from './transcript'
 
-export function buildMeetingSummaryPrompt(
-  detail: MeetingNoteDetail,
-  selfName = 'You'
-): string {
+export function buildMeetingSummaryPrompt(detail: MeetingNoteDetail, selfName = 'You'): string {
   const name = selfName.trim() || 'You'
   const transcript = detail.lines.length
     ? detail.lines
@@ -47,8 +40,7 @@ export function buildMeetingSummaryPrompt(
 }
 
 export type SummarizeMeetingResult =
-  | { ok: true; note: MeetingNoteDetail }
-  | { ok: false; error: string }
+  { ok: true; note: MeetingNoteDetail } | { ok: false; error: string }
 
 /** Generate and store a summary for one meeting note. */
 export async function summarizeMeetingNote(

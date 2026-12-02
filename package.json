@@ -14,7 +14,9 @@
     "deploy:functions": "firebase deploy --only functions,firestore --project sample-firebase-ai-app-1e611",
     "rag:check": "pg_isready -h 127.0.0.1 -p 5432 -d rowe",
     "rag:migrate": "psql \"${RAG_DATABASE_URL:-postgresql://$USER@127.0.0.1:5432/rowe}\" -f migrations/001_rag.sql && psql \"${RAG_DATABASE_URL:-postgresql://$USER@127.0.0.1:5432/rowe}\" -f migrations/002_users.sql && psql \"${RAG_DATABASE_URL:-postgresql://$USER@127.0.0.1:5432/rowe}\" -f migrations/003_yellow_pages_public.sql",
-    "rag:test": "bun test src/main/rag/rag.test.ts",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "format:check": "prettier --check .",
+    "rag:test": "node --import tsx --test src/main/rag/rag.test.ts",
     "download-snip": "node scripts/download-snip.mjs",
     "download-koffi": "node scripts/download-koffi.mjs",
     "start": "electron-vite preview",
@@ -65,6 +67,7 @@
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
     "tailwindcss": "^4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^7.2.6"
   },

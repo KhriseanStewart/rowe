@@ -25,16 +25,8 @@ export function resolveMeetingBounds(
 
   const fallbackX = workArea.x + workArea.width - width - 16
   const fallbackY = workArea.y + 16
-  const x = clamp(
-    current?.x ?? fallbackX,
-    workArea.x,
-    workArea.x + workArea.width - width
-  )
-  const y = clamp(
-    current?.y ?? fallbackY,
-    workArea.y,
-    workArea.y + workArea.height - height
-  )
+  const x = clamp(current?.x ?? fallbackX, workArea.x, workArea.x + workArea.width - width)
+  const y = clamp(current?.y ?? fallbackY, workArea.y, workArea.y + workArea.height - height)
 
   return { x, y, width, height }
 }

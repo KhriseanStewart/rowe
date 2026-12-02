@@ -1,14 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 export type AgentTrailPhase =
-  | 'planning'
-  | 'thinking'
-  | 'reading'
-  | 'writing'
-  | 'shell'
-  | 'indexing'
-  | 'task'
-  | string
+  'planning' | 'thinking' | 'reading' | 'writing' | 'shell' | 'indexing' | 'task' | string
 
 export type AgentTrailEvent = {
   id: string
@@ -104,8 +97,7 @@ export default function AgentTrail({ active, compact }: Props): React.JSX.Elemen
                 ? {
                     ...task,
                     title: message || task.title,
-                    status:
-                      status === 'running' && task.status !== 'running' ? task.status : status
+                    status: status === 'running' && task.status !== 'running' ? task.status : status
                   }
                 : task
             )
@@ -118,7 +110,8 @@ export default function AgentTrail({ active, compact }: Props): React.JSX.Elemen
             task.id === payload.taskId && task.status === 'running'
               ? {
                   ...task,
-                  status: payload.ok === false ? 'failed' : payload.ok === true ? 'done' : task.status
+                  status:
+                    payload.ok === false ? 'failed' : payload.ok === true ? 'done' : task.status
                 }
               : task
           )
@@ -148,9 +141,11 @@ export default function AgentTrail({ active, compact }: Props): React.JSX.Elemen
         <ol className="agent-trail-list" ref={listRef}>
           {lines.map((line) => {
             const mark =
-              line.ok === false ? '✗' : line.ok === true || line.phase === 'reading' || line.phase === 'writing'
-                ? '✓'
-                : '·'
+              line.ok === false
+                ? '✗'
+                : line.ok === true || line.phase === 'reading' || line.phase === 'writing'
+                  ? '✓'
+                  : '·'
             return (
               <li key={line.id} className={`agent-trail-line is-${line.phase}`}>
                 <span className="agent-trail-mark" aria-hidden>

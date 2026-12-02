@@ -11,10 +11,7 @@ export default defineConfig({
     envPrefix: ['MAIN_VITE_'],
     build: {
       rollupOptions: {
-        external: [
-          '@maliant-technologies/node-system-audio',
-          '@kutalia/whisper-node-addon'
-        ]
+        external: ['@maliant-technologies/node-system-audio', '@kutalia/whisper-node-addon']
       }
     }
   },

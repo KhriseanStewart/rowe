@@ -10,7 +10,13 @@ const TASK_FENCE = /```rowe-tasks[^\n]*\r?\n?([\s\S]*?)```/gi
  */
 export function parseRoweEditsFromText(text: string): { text: string; edits: ChatFileEdit[] } {
   const edits: ChatFileEdit[] = []
-  const withoutTools = text.replace(TOOL_FENCE, '').replace(/\[?(?:list_dir|read_file|write_file|mkdir|delete_path|path_exists|run_shell)\s*\([^\)]*\)\]?/gi, '').replace(TASK_FENCE, '')
+  const withoutTools = text
+    .replace(TOOL_FENCE, '')
+    .replace(
+      /\[?(?:list_dir|read_file|write_file|mkdir|delete_path|path_exists|run_shell)\s*\([^)]*\)\]?/gi,
+      ''
+    )
+    .replace(TASK_FENCE, '')
   const cleaned = withoutTools.replace(EDIT_FENCE, (_full, body: string) => {
     const parsed = parseEditBody(String(body).trim())
     if (!parsed) return _full
@@ -68,9 +74,12 @@ function parseEditBody(body: string): {
       try {
         const repaired = jsonCandidate
           .replace(/\r\n/g, '\\n')
-          .replace(/("(?:old|new|oldText|newText|description)"\s*:\s*")([\s\S]*?)(")/g, (_m, a, mid, c) => {
-            return a + String(mid).replace(/\n/g, '\\n').replace(/\r/g, '') + c
-          })
+          .replace(
+            /("(?:old|new|oldText|newText|description)"\s*:\s*")([\s\S]*?)(")/g,
+            (_m, a, mid, c) => {
+              return a + String(mid).replace(/\n/g, '\\n').replace(/\r/g, '') + c
+            }
+          )
         const data = JSON.parse(repaired) as {
           path?: string
           old?: string

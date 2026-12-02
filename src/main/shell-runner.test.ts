@@ -12,13 +12,21 @@ import {
   targetsProtectedPath
 } from './shell-runner'
 
-function run(command: string, cwd?: string): Promise<{ code: number; stdout: string; stderr: string }> {
+function run(
+  command: string,
+  cwd?: string
+): Promise<{ code: number; stdout: string; stderr: string }> {
   const shell = shellInvocation(command)
   return new Promise((resolve) => {
-    execFile(shell.file, shell.args, { cwd, windowsHide: true, timeout: 30_000 }, (error, stdout, stderr) => {
-      const code = error ? Number((error as { code?: number }).code ?? 1) : 0
-      resolve({ code, stdout: String(stdout), stderr: String(stderr) })
-    })
+    execFile(
+      shell.file,
+      shell.args,
+      { cwd, windowsHide: true, timeout: 30_000 },
+      (error, stdout, stderr) => {
+        const code = error ? Number((error as { code?: number }).code ?? 1) : 0
+        resolve({ code, stdout: String(stdout), stderr: String(stderr) })
+      }
+    )
   })
 }
 
@@ -112,7 +120,10 @@ describe('real PowerShell execution', { skip: process.platform !== 'win32' }, ()
       const r = await run('(Get-Location).Path', dir)
       assert.equal(r.code, 0, r.stderr)
       // tmpdir() may be an 8.3 short path (C:\Users\NATHAN~1\…); compare canonical paths.
-      assert.equal(realpathSync.native(r.stdout.trim()).toLowerCase(), realpathSync.native(dir).toLowerCase())
+      assert.equal(
+        realpathSync.native(r.stdout.trim()).toLowerCase(),
+        realpathSync.native(dir).toLowerCase()
+      )
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

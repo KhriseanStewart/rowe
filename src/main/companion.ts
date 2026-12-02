@@ -7,7 +7,13 @@ import { getCursorAppearance } from './cursor-kind'
 import { answerWithRag, ragIsConfigured, trimChatHistory, type ChatTurn } from './rag/system-ai'
 import { selectedReadyProjects } from './rag/projects'
 import { resolveProjectsForQuestion } from './rag/workspace'
-import { getSettings, updateSettings, planAllowsAskLocal, recordLocalPlanUsage, type CompanionAi } from './settings'
+import {
+  getSettings,
+  updateSettings,
+  planAllowsAskLocal,
+  recordLocalPlanUsage,
+  type CompanionAi
+} from './settings'
 import {
   askShortcut,
   askShortcutLabel,
@@ -416,7 +422,14 @@ async function finishAsk(note?: string, options?: JarvisAskOptions): Promise<voi
     const intent = askIntent(note)
     const thin = contextIsThin(context)
     const image = options?.includeScreen || thin ? await captureDisplayAt(point) : undefined
-    const prompt = buildPrompt(appName, context, note, Boolean(image), thin && Boolean(image), intent)
+    const prompt = buildPrompt(
+      appName,
+      context,
+      note,
+      Boolean(image),
+      thin && Boolean(image),
+      intent
+    )
     let output = ''
     const onDelta = (chunk: string): void => {
       output += chunk

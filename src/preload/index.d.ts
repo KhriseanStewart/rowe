@@ -449,7 +449,12 @@ declare global {
         listener: (payload: AgentRunStatus & { name?: string; slug?: string }) => void
       ) => () => void
       onAgentTrail: (
-        listener: (payload: { phase: string; message: string; taskId?: string; ok?: boolean }) => void
+        listener: (payload: {
+          phase: string
+          message: string
+          taskId?: string
+          ok?: boolean
+        }) => void
       ) => () => void
       onCompanionPointer: (
         listener: (point: { x: number; y: number; kind: CursorKind; image?: string }) => void

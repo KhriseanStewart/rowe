@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, test } from 'node:test'
+import assert from 'node:assert/strict'
 import { excludeFromCapture } from './exclude-from-capture'
 
 describe('excludeFromCapture', () => {
@@ -17,11 +18,11 @@ describe('excludeFromCapture', () => {
 
     excludeFromCapture(window)
 
-    expect(calls).toEqual([true])
-    expect(handlers.show?.length).toBe(1)
+    assert.deepEqual(calls, [true])
+    assert.equal(handlers.show?.length, 1)
 
     handlers.show[0]()
-    expect(calls).toEqual([true, true])
+    assert.deepEqual(calls, [true, true])
   })
 
   test('skips destroyed windows', () => {
@@ -40,6 +41,6 @@ describe('excludeFromCapture', () => {
     excludeFromCapture(window)
     handlers.show?.[0]?.()
 
-    expect(calls).toEqual([])
+    assert.deepEqual(calls, [])
   })
 })

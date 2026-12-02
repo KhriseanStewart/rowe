@@ -7,11 +7,7 @@ import { selectedReadyProjects } from '../rag/projects'
 import { resolveProjectsForQuestion } from '../rag/workspace'
 import { getSettings, planAllowsAskLocal, recordLocalPlanUsage } from '../settings'
 import { buildMeetingPrompt, pickMeetingQuestion } from './prompt'
-import {
-  getMeetingState,
-  meetingFileContext,
-  setMeetingAnswerState
-} from './session'
+import { getMeetingState, meetingFileContext, setMeetingAnswerState } from './session'
 import { showMeetingWindow } from './window'
 
 /**

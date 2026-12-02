@@ -21,24 +21,86 @@ type HitRow = RetrievedChunk & {
 }
 
 const STOPWORDS = new Set([
-  'a', 'about', 'across', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'can', 'code', 'codebase',
-  'contents', 'correctly', 'do', 'does', 'file', 'files', 'for', 'from', 'function', 'how', 'i',
-  'in', 'inside', 'into', 'is', 'it', 'line', 'lines', 'me', 'my', 'of', 'on', 'or', 'please',
-  'project', 'projects', 'repo', 'repos', 'repository', 'setup', 'show', 'the', 'their', 'these',
-  'this', 'those', 'to', 'what', 'whats', 'which', 'with', 'you', 'why', 'using', 'source', 'sources'
+  'a',
+  'about',
+  'across',
+  'an',
+  'and',
+  'any',
+  'are',
+  'as',
+  'at',
+  'be',
+  'can',
+  'code',
+  'codebase',
+  'contents',
+  'correctly',
+  'do',
+  'does',
+  'file',
+  'files',
+  'for',
+  'from',
+  'function',
+  'how',
+  'i',
+  'in',
+  'inside',
+  'into',
+  'is',
+  'it',
+  'line',
+  'lines',
+  'me',
+  'my',
+  'of',
+  'on',
+  'or',
+  'please',
+  'project',
+  'projects',
+  'repo',
+  'repos',
+  'repository',
+  'setup',
+  'show',
+  'the',
+  'their',
+  'these',
+  'this',
+  'those',
+  'to',
+  'what',
+  'whats',
+  'which',
+  'with',
+  'you',
+  'why',
+  'using',
+  'source',
+  'sources'
 ])
 
 const NOISE_PATH =
   /(^|\/)(linux|windows|macos|ios|android|windows\/runner|linux\/flutter)\/|\.(lock|map|pbxproj|xcconfig|cmake|gradle)$/i
 
 const LANGUAGE_HINTS: Array<{ re: RegExp; langs: string[]; exts: string[] }> = [
-  { re: /\bpython\b|\.py\b|\bpip\b|\bdjango\b|\bflask\b|\bfastapi\b/i, langs: ['py'], exts: ['.py'] },
+  {
+    re: /\bpython\b|\.py\b|\bpip\b|\bdjango\b|\bflask\b|\bfastapi\b/i,
+    langs: ['py'],
+    exts: ['.py']
+  },
   {
     re: /\btypescript\b|\.tsx?\b|\bnode\.?js\b|\breact\b|\bexpress\b/i,
     langs: ['ts', 'tsx', 'js', 'jsx'],
     exts: ['.ts', '.tsx', '.js', '.jsx']
   },
-  { re: /\bjavascript\b|\.jsx?\b/i, langs: ['js', 'jsx', 'mjs', 'cjs'], exts: ['.js', '.jsx', '.mjs', '.cjs'] },
+  {
+    re: /\bjavascript\b|\.jsx?\b/i,
+    langs: ['js', 'jsx', 'mjs', 'cjs'],
+    exts: ['.js', '.jsx', '.mjs', '.cjs']
+  },
   { re: /\bdart\b|\bflutter\b|\.dart\b/i, langs: ['dart'], exts: ['.dart'] },
   { re: /\bgo\b|\bgolang\b|\.go\b/i, langs: ['go'], exts: ['.go'] },
   { re: /\brust\b|\.rs\b/i, langs: ['rs'], exts: ['.rs'] }
@@ -52,7 +114,10 @@ const LINE_RE = /\b(?:line|lines|l)\s*[:#]?\s*(\d+)(?:\s*[-–]\s*(\d+))?\b|:(\d
 const IDENT_RE =
   /\b[A-Z][A-Za-z0-9]{2,}\b|\b[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+\b|\b[a-z][a-z0-9_]{3,}\b/g
 
-export async function projectCatalog(projectIds: string[], ownerId = ragOwnerId()): Promise<string> {
+export async function projectCatalog(
+  projectIds: string[],
+  ownerId = ragOwnerId()
+): Promise<string> {
   await migrateRag()
   const result = await getPool().query<{
     name: string
@@ -69,7 +134,11 @@ export async function projectCatalog(projectIds: string[], ownerId = ragOwnerId(
   )
   const projects = new Map<string, { source: string; files: number; paths: string[] }>()
   for (const row of result.rows) {
-    const current = projects.get(row.name) ?? { source: row.source_type, files: row.files, paths: [] }
+    const current = projects.get(row.name) ?? {
+      source: row.source_type,
+      files: row.files,
+      paths: []
+    }
     if (row.path) current.paths.push(row.path)
     projects.set(row.name, current)
   }
@@ -114,9 +183,7 @@ export async function projectReferenceBrief(
 
   return [
     catalog ? `Folder / filing structure from the user's reference projects:\n${catalog}` : '',
-    packageBlock
-      ? `Packages and lockfiles the user has used before:\n${packageBlock}`
-      : ''
+    packageBlock ? `Packages and lockfiles the user has used before:\n${packageBlock}` : ''
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -203,7 +270,9 @@ function parseQuestion(
   const symbols = [...question.matchAll(IDENT_RE)]
     .map((match) => match[0])
     .filter((token) => !STOPWORDS.has(token.toLowerCase()))
-  const languages = LANGUAGE_HINTS.filter((hint) => hint.re.test(question)).flatMap((hint) => hint.langs)
+  const languages = LANGUAGE_HINTS.filter((hint) => hint.re.test(question)).flatMap(
+    (hint) => hint.langs
+  )
 
   return {
     keywords: [...new Set(tokens)].slice(0, 20),
@@ -228,9 +297,12 @@ function expandStem(token: string): string[] {
   const variants = [token]
   if (token.endsWith('ies') && token.length > 5) variants.push(`${token.slice(0, -3)}y`)
   else if (token.endsWith('ing') && token.length > 5) variants.push(token.slice(0, -3))
-  else if (token.endsWith('ers') && token.length > 5) variants.push(token.slice(0, -1), token.slice(0, -3))
-  else if (token.endsWith('es') && token.length > 4) variants.push(token.slice(0, -2), token.slice(0, -1))
-  else if (token.endsWith('s') && token.length > 3 && !token.endsWith('ss')) variants.push(token.slice(0, -1))
+  else if (token.endsWith('ers') && token.length > 5)
+    variants.push(token.slice(0, -1), token.slice(0, -3))
+  else if (token.endsWith('es') && token.length > 4)
+    variants.push(token.slice(0, -2), token.slice(0, -1))
+  else if (token.endsWith('s') && token.length > 3 && !token.endsWith('ss'))
+    variants.push(token.slice(0, -1))
   return variants
 }
 

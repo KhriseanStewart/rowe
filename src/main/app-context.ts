@@ -126,7 +126,10 @@ export function chromeLikeName(appName: string): string | undefined {
 async function readBrowserTab(
   appName: string
 ): Promise<{ url?: string; title?: string } | undefined> {
-  if (process.platform !== 'darwin' || !/chrome|safari|arc|brave|edg|firefox|dia|vivaldi|opera|comet|orion/i.test(appName)) {
+  if (
+    process.platform !== 'darwin' ||
+    !/chrome|safari|arc|brave|edg|firefox|dia|vivaldi|opera|comet|orion/i.test(appName)
+  ) {
     return undefined
   }
 

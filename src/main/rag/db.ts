@@ -104,14 +104,20 @@ CREATE TABLE IF NOT EXISTS rag_index_runs (
 );
 `)
 
-  await db.query(`ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS chunks integer NOT NULL DEFAULT 0`)
-  await db.query(`ALTER TABLE rag_projects DROP CONSTRAINT IF EXISTS rag_projects_source_type_check`)
+  await db.query(
+    `ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS chunks integer NOT NULL DEFAULT 0`
+  )
+  await db.query(
+    `ALTER TABLE rag_projects DROP CONSTRAINT IF EXISTS rag_projects_source_type_check`
+  )
   await db.query(`
     ALTER TABLE rag_projects
       ADD CONSTRAINT rag_projects_source_type_check
       CHECK (source_type IN ('github', 'local', 'yellow_pages'))
   `)
-  await db.query(`ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'`)
+  await db.query(
+    `ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'`
+  )
 
   if (hasVector) {
     await ensureVectorColumn(db)

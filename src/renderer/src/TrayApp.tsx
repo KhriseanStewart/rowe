@@ -227,9 +227,13 @@ export default function TrayApp(): React.JSX.Element {
 
   const showCommands = filteredCommands.length > 0
 
-  useEffect(() => {
+  // Reset the highlighted command whenever the slash query changes (adjusted during
+  // render rather than in an effect, so it doesn't cost an extra render pass).
+  const [commandIndexQuery, setCommandIndexQuery] = useState(slashQuery)
+  if (commandIndexQuery !== slashQuery) {
+    setCommandIndexQuery(slashQuery)
     setCommandIndex(0)
-  }, [slashQuery])
+  }
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
@@ -241,7 +245,10 @@ export default function TrayApp(): React.JSX.Element {
 
   useEffect(() => {
     inputRef.current?.focus()
-    void window.api.isTrayExpanded().then(setExpanded).catch(() => undefined)
+    void window.api
+      .isTrayExpanded()
+      .then(setExpanded)
+      .catch(() => undefined)
     void window.api
       .getActiveAgent()
       .then(async (agent) => {
@@ -256,6 +263,10 @@ export default function TrayApp(): React.JSX.Element {
     window.localStorage.setItem(STORAGE_KEY, engine)
     void window.api.selectCompanionAi(engine).catch(() => undefined)
   }, [engine])
+
+  const pushSystem = (text: string): void => {
+    setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'system', text }])
+  }
 
   useEffect(() => {
     const append = (chunk: string): void => {
@@ -286,10 +297,6 @@ export default function TrayApp(): React.JSX.Element {
       offAgent()
     }
   }, [])
-
-  const pushSystem = (text: string): void => {
-    setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'system', text }])
-  }
 
   const askRowe = async (text: string, active: Engine): Promise<void> => {
     if (!text || busyRef.current) return
@@ -353,7 +360,9 @@ export default function TrayApp(): React.JSX.Element {
           pushSystem('System AI needs folder access on this device before it can use your files.')
           const access = await window.api.requestTrayFileAccess({ question: text })
           if (!access.granted) {
-            throw new Error('Folder access was not granted. Use /files when you are ready to add a folder.')
+            throw new Error(
+              'Folder access was not granted. Use /files when you are ready to add a folder.'
+            )
           }
           pushSystem(
             access.path
@@ -732,7 +741,11 @@ export default function TrayApp(): React.JSX.Element {
           >
             {busy ? <VoiceOrb className="tray-brand-orb" label="Rowe thinking" /> : null}
             <span className="tray-brand-label">
-              {activeAgent ? `Agent · ${activeAgent.name}` : engine === 'system' ? 'System' : 'Cursor'}
+              {activeAgent
+                ? `Agent · ${activeAgent.name}`
+                : engine === 'system'
+                  ? 'System'
+                  : 'Cursor'}
             </span>
           </div>
           <textarea
@@ -760,7 +773,9 @@ export default function TrayApp(): React.JSX.Element {
               void window.api.startMeeting().then(
                 () => pushSystem('Meeting Mode opened.'),
                 (error: unknown) =>
-                  pushSystem(error instanceof Error ? error.message : 'Could not start Meeting Mode.')
+                  pushSystem(
+                    error instanceof Error ? error.message : 'Could not start Meeting Mode.'
+                  )
               )
             }}
           >
@@ -788,7 +803,12 @@ export default function TrayApp(): React.JSX.Element {
               </svg>
             )}
           </button>
-          <button type="submit" disabled={(!value.trim() && !showCommands) || busy} aria-label="Send" className="tray-send">
+          <button
+            type="submit"
+            disabled={(!value.trim() && !showCommands) || busy}
+            aria-label="Send"
+            className="tray-send"
+          >
             <svg className="size-2.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
               <path d="M8 2.4a.7.7 0 0 1 .7.7v7.9l2.3-2.3a.7.7 0 1 1 1 1L8.5 13.7a.7.7 0 0 1-1 0L3.95 9.7a.7.7 0 0 1 1-1l2.35 2.35V3.1A.7.7 0 0 1 8 2.4Z" />
             </svg>
@@ -830,7 +850,9 @@ export default function TrayApp(): React.JSX.Element {
           <div className="tray-messages">
             {messages.map((message, index) => {
               const parsed =
-                message.role === 'assistant' && !message.edits?.length && message.text.includes('```rowe-edit')
+                message.role === 'assistant' &&
+                !message.edits?.length &&
+                message.text.includes('```rowe-edit')
                   ? parseRoweEditsFromText(message.text)
                   : null
               const displayText = parsed?.edits.length ? parsed.text : message.text
@@ -840,7 +862,10 @@ export default function TrayApp(): React.JSX.Element {
               if (emptyAssistant && !busy) return null
               const userRequest =
                 message.role === 'assistant'
-                  ? [...messages].slice(0, index).reverse().find((item) => item.role === 'user')?.text
+                  ? [...messages]
+                      .slice(0, index)
+                      .reverse()
+                      .find((item) => item.role === 'user')?.text
                   : undefined
 
               return (
@@ -874,7 +899,9 @@ export default function TrayApp(): React.JSX.Element {
                             userRequest={userRequest}
                           />
                         ) : null}
-                        {displayEdits?.length ? <EditProposals edits={displayEdits} compact /> : null}
+                        {displayEdits?.length ? (
+                          <EditProposals edits={displayEdits} compact />
+                        ) : null}
                       </>
                     ) : (
                       <p className="whitespace-pre-wrap">{message.text}</p>

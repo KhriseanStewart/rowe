@@ -206,9 +206,10 @@ async function main() {
        status = 'indexing', error = NULL, updated_at = now()`,
     [projectId, ref]
   )
-  const project = await pool.query(`SELECT id FROM rag_projects WHERE owner_id = 'public' AND source_ref = $1`, [
-    ref
-  ])
+  const project = await pool.query(
+    `SELECT id FROM rag_projects WHERE owner_id = 'public' AND source_ref = $1`,
+    [ref]
+  )
   const pid = project.rows[0].id
 
   await pool.query(

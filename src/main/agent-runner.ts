@@ -70,10 +70,7 @@ export function cancelAgentRun(agentId: string): boolean {
   return true
 }
 
-export async function startAgentRun(
-  agent: StoredAgent,
-  goal: string
-): Promise<AgentRunStatus> {
+export async function startAgentRun(agent: StoredAgent, goal: string): Promise<AgentRunStatus> {
   const trimmed = goal.trim()
   if (!trimmed) {
     throw new Error('Give the agent a goal to run.')

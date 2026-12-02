@@ -55,7 +55,12 @@ export function formatMeetingNoteText(input: MeetingNoteTextInput): string {
     parts.push('')
   }
 
-  return parts.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
+  return (
+    parts
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim() + '\n'
+  )
 }
 
 /** Join many meetings into one exportable .txt body. */

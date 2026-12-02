@@ -25,8 +25,7 @@ export function buildWhisperPrompt(input: WhisperPromptInput = {}): string {
     .filter((line) => line.text.trim())
     .slice(-6)
     .map((line) => {
-      const who =
-        line.speaker === 'you' ? selfName : line.speaker === 'them' ? 'Them' : 'Speaker'
+      const who = line.speaker === 'you' ? selfName : line.speaker === 'them' ? 'Them' : 'Speaker'
       return `${who}: ${line.text.trim()}`
     })
     .join(' ')

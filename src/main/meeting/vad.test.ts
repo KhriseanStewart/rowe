@@ -1,7 +1,13 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createVadState, hasSpeech, updateVad } from './vad'
-import { pushMicPcm16, readRecentMic, startMicBuffer, stopMicBuffer, hasVoiceActivity } from './mic-buffer'
+import {
+  pushMicPcm16,
+  readRecentMic,
+  startMicBuffer,
+  stopMicBuffer,
+  hasVoiceActivity
+} from './mic-buffer'
 
 function tone(samples: number, amp = 12000): Int16Array {
   const out = new Int16Array(samples)

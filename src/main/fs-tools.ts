@@ -11,10 +11,20 @@ import {
 } from 'fs'
 import { basename, dirname, isAbsolute, normalize, resolve, sep } from 'path'
 import { BrowserWindow, dialog, type MessageBoxOptions } from 'electron'
-import { isBlockedShellCommand, shellInvocation, shellToolHint, targetsProtectedPath } from './shell-runner'
+import {
+  isBlockedShellCommand,
+  shellInvocation,
+  shellToolHint,
+  targetsProtectedPath
+} from './shell-runner'
 
 const execFileAsync = promisify(execFile)
-import { getWorkspaceRoots, isPathGranted, requestTrayFileAccess, withFolderAccess } from './local-folder'
+import {
+  getWorkspaceRoots,
+  isPathGranted,
+  requestTrayFileAccess,
+  withFolderAccess
+} from './local-folder'
 import { resolveEditPath, applySnippetReplacement } from './file-edits'
 
 export type FsToolName =
@@ -45,12 +55,12 @@ const MAX_READ_CHARS = 120_000
 const MAX_LIST_ENTRIES = 400
 
 export const FS_TOOL_POLICY = [
-  'You can manage local files under the user\'s granted folders using rowe-tool fences.',
+  "You can manage local files under the user's granted folders using rowe-tool fences.",
   'You have full CRUD plus non-admin shell: list_dir, read_file, write_file, mkdir, delete_path, path_exists, run_shell.',
   'For complex work, first emit a rowe-tasks fence with a short ordered checklist, then execute tools for each task.',
   'When the user asks you to create, edit, update, or delete files/folders, DO IT with tools — do not ask them to run shell commands or paste file contents.',
   'Prefer speed: smallest tools that finish the job. Use deeper multi-step reasoning only when the task needs it.',
-  'Match patterns from selected/reference projects when available; otherwise match the user\'s coding style from retrieved code and solid best practices.',
+  "Match patterns from selected/reference projects when available; otherwise match the user's coding style from retrieved code and solid best practices.",
   'For filesystem work, emit one or more tools, then stop and wait for tool results. Do not claim a write succeeded until a tool result says ok.',
   'Available tools:',
   '- list_dir { "path": "relative/or/absolute" }',
@@ -61,7 +71,7 @@ export const FS_TOOL_POLICY = [
   '- delete_path { "path": "..." }',
   '- path_exists { "path": "..." }',
   shellToolHint(),
-  'Always use a rowe-tool JSON fence (preferred). Do not narrate tool calls as XML tags in the reply. Loose forms like [read_file(path=\'...\')] are also accepted but fences are more reliable.',
+  "Always use a rowe-tool JSON fence (preferred). Do not narrate tool calls as XML tags in the reply. Loose forms like [read_file(path='...')] are also accepted but fences are more reliable.",
   'Emit tools as:',
   '```rowe-tool',
   '{"name":"read_file","args":{"path":"lib/main.dart"}}',
@@ -88,7 +98,11 @@ export function extractToolCalls(text: string): { text: string; calls: FsToolCal
     const parsed = parseXmlToolBody(String(body))
     if (!parsed) return ''
     if (parsed.name === 'write_file' && typeof parsed.args.content !== 'string') return ''
-    if (parsed.name === 'patch_file' && (parsed.args.old == null || parsed.args.new == null) && (parsed.args.oldText == null || parsed.args.newText == null)) {
+    if (
+      parsed.name === 'patch_file' &&
+      (parsed.args.old == null || parsed.args.new == null) &&
+      (parsed.args.oldText == null || parsed.args.newText == null)
+    ) {
       // still attempt — patchFileTool validates
     }
     calls.push(parsed)
@@ -99,7 +113,7 @@ export function extractToolCalls(text: string): { text: string; calls: FsToolCal
   // [read_file(path='payemm_mobile_app/lib/main.dart')]
   // or read_file(path="...")
   cleaned = cleaned.replace(
-    /\[?(list_dir|read_file|write_file|mkdir|delete_path|path_exists|run_shell|patch_file)\s*\(([^\)]*)\)\]?/gi,
+    /\[?(list_dir|read_file|write_file|mkdir|delete_path|path_exists|run_shell|patch_file)\s*\(([^)]*)\)\]?/gi,
     (full, name: string, argStr: string) => {
       const args = parseLooseArgs(argStr)
       const toolName = name.toLowerCase() as FsToolName
@@ -113,7 +127,7 @@ export function extractToolCalls(text: string): { text: string; calls: FsToolCal
 
   cleaned = cleaned
     .replace(/<\/?tool_call>|<\/?arg_key>|<\/?arg_value>|<\/?parameter>|<\/?parameters>/gi, '')
-    .replace(/\b[\w./-]+\.(dart|tsx?|jsx?|py|json|md|swift|kt)\'\)\]/gi, '')
+    .replace(/\b[\w./-]+\.(dart|tsx?|jsx?|py|json|md|swift|kt)'\)\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 
@@ -122,7 +136,6 @@ export function extractToolCalls(text: string): { text: string; calls: FsToolCal
     calls
   }
 }
-
 
 function parseXmlToolBody(body: string): FsToolCall | null {
   const trimmed = body.trim()
@@ -134,12 +147,16 @@ function parseXmlToolBody(body: string): FsToolCall | null {
   if (!name || !isToolName(name)) return null
 
   const args: Record<string, unknown> = {}
-  const kv = trimmed.matchAll(/<arg_key>\s*([^<]+?)\s*<\/arg_key>\s*<arg_value>\s*([\s\S]*?)\s*<\/arg_value>/gi)
+  const kv = trimmed.matchAll(
+    /<arg_key>\s*([^<]+?)\s*<\/arg_key>\s*<arg_value>\s*([\s\S]*?)\s*<\/arg_value>/gi
+  )
   for (const match of kv) {
     args[match[1].trim()] = match[2]
   }
   // Also support <parameter name="path">value</parameter>
-  const params = trimmed.matchAll(/<parameter\s+name=["']([^"']+)["']\s*>\s*([\s\S]*?)\s*<\/parameter>/gi)
+  const params = trimmed.matchAll(
+    /<parameter\s+name=["']([^"']+)["']\s*>\s*([\s\S]*?)\s*<\/parameter>/gi
+  )
   for (const match of params) {
     args[match[1].trim()] = match[2]
   }
@@ -173,7 +190,11 @@ function parseLooseArgs(argStr: string): Record<string, unknown> {
 
 function parseToolBody(body: string): FsToolCall | null {
   try {
-    const data = JSON.parse(body) as { name?: string; args?: Record<string, unknown>; parameters?: Record<string, unknown> }
+    const data = JSON.parse(body) as {
+      name?: string
+      args?: Record<string, unknown>
+      parameters?: Record<string, unknown>
+    }
     const name = data.name?.trim() as FsToolName | undefined
     if (!name || !isToolName(name)) return null
     return { name, args: data.args || data.parameters || {} }
@@ -183,7 +204,16 @@ function parseToolBody(body: string): FsToolCall | null {
 }
 
 function isToolName(name: string): name is FsToolName {
-  return ['list_dir', 'read_file', 'write_file', 'mkdir', 'delete_path', 'path_exists', 'run_shell', 'patch_file'].includes(name)
+  return [
+    'list_dir',
+    'read_file',
+    'write_file',
+    'mkdir',
+    'delete_path',
+    'path_exists',
+    'run_shell',
+    'patch_file'
+  ].includes(name)
 }
 
 export async function executeFsTool(
@@ -195,9 +225,17 @@ export async function executeFsTool(
       case 'list_dir':
         return await listDir(String(call.args.path || ''), opts)
       case 'read_file':
-        return await readFileTool(String(call.args.path || ''), Number(call.args.maxChars) || MAX_READ_CHARS, opts)
+        return await readFileTool(
+          String(call.args.path || ''),
+          Number(call.args.maxChars) || MAX_READ_CHARS,
+          opts
+        )
       case 'write_file':
-        return await writeFileTool(String(call.args.path || ''), String(call.args.content ?? ''), opts)
+        return await writeFileTool(
+          String(call.args.path || ''),
+          String(call.args.content ?? ''),
+          opts
+        )
       case 'mkdir':
         return await mkdirTool(String(call.args.path || ''), opts)
       case 'delete_path':
@@ -205,7 +243,11 @@ export async function executeFsTool(
       case 'path_exists':
         return await existsTool(String(call.args.path || ''), opts)
       case 'run_shell':
-        return await runShellTool(String(call.args.command || ''), call.args.cwd != null ? String(call.args.cwd) : undefined, opts)
+        return await runShellTool(
+          String(call.args.command || ''),
+          call.args.cwd != null ? String(call.args.cwd) : undefined,
+          opts
+        )
       case 'patch_file':
         return await patchFileTool(
           String(call.args.path || ''),
@@ -379,10 +421,14 @@ async function confirmAiAction(
     checkboxLabel: "Don't ask again for this kind of action until Rowe restarts",
     checkboxChecked: false
   }
-  const window = sender && !sender.isDestroyed() ? BrowserWindow.fromWebContents(sender) : BrowserWindow.getFocusedWindow()
-  const choice = window && !window.isDestroyed()
-    ? await dialog.showMessageBox(window, prompt)
-    : await dialog.showMessageBox(prompt)
+  const window =
+    sender && !sender.isDestroyed()
+      ? BrowserWindow.fromWebContents(sender)
+      : BrowserWindow.getFocusedWindow()
+  const choice =
+    window && !window.isDestroyed()
+      ? await dialog.showMessageBox(window, prompt)
+      : await dialog.showMessageBox(prompt)
   const allowed = choice.response === 1
   if (allowed && choice.checkboxChecked) sessionApproved.add(kind)
   return allowed
@@ -463,7 +509,12 @@ async function deleteTool(
 ): Promise<FsToolResult> {
   const absolute = await resolveWritablePath(pathValue, opts)
   if (!existsSync(absolute)) {
-    return { name: 'delete_path', ok: true, path: absolute, summary: `Nothing to delete at ${absolute}` }
+    return {
+      name: 'delete_path',
+      ok: true,
+      path: absolute,
+      summary: `Nothing to delete at ${absolute}`
+    }
   }
   const isDir = statSync(absolute).isDirectory()
   const ok = await confirmAiAction(
@@ -508,9 +559,7 @@ async function existsTool(
   }
 }
 
-
 const SHELL_TIMEOUT_MS = 60_000
-
 
 async function patchFileTool(
   pathValue: string,
@@ -535,7 +584,12 @@ async function patchFileTool(
   })
   const verify = await withFolderAccess(dirname(absolute), () => readFileSync(absolute, 'utf8'))
   if (verify !== next.text) {
-    return { name: 'patch_file', ok: false, path: absolute, summary: `Patch did not stick on ${absolute}` }
+    return {
+      name: 'patch_file',
+      ok: false,
+      path: absolute,
+      summary: `Patch did not stick on ${absolute}`
+    }
   }
   return {
     name: 'patch_file',
@@ -562,7 +616,10 @@ async function runShellTool(
       summary: 'Blocked: admin / privilege-escalation commands are not allowed.'
     }
   }
-  if (targetsProtectedPath(trimmed) && !getWorkspaceRoots().some((root) => trimmed.includes(root))) {
+  if (
+    targetsProtectedPath(trimmed) &&
+    !getWorkspaceRoots().some((root) => trimmed.includes(root))
+  ) {
     return {
       name: 'run_shell',
       ok: false,
@@ -579,7 +636,11 @@ async function runShellTool(
   }
   assertUnderGrantedRoots(cwd)
 
-  const approved = await confirmAiAction('run_shell', `${trimmed}\n\nIn folder: ${cwd}`, opts?.sender)
+  const approved = await confirmAiAction(
+    'run_shell',
+    `${trimmed}\n\nIn folder: ${cwd}`,
+    opts?.sender
+  )
   if (!approved) return deniedResult('run_shell', `run: ${trimmed.slice(0, 80)}`, cwd)
 
   const shell = shellInvocation(trimmed)
@@ -615,7 +676,6 @@ async function runShellTool(
   }
 }
 
-
 /**
  * Deterministic fallback when the model only reads and never writes.
  * Handles "add a comment at the top of X saying Y" style asks.
@@ -627,13 +687,11 @@ export async function fulfillSimpleFileEdit(
   const comment = extractCommentText(question)
   if (!comment) return null
 
-  const pathHint =
-    extractFileHint(question) ||
-    opts?.lastReadPath ||
-    ''
+  const pathHint = extractFileHint(question) || opts?.lastReadPath || ''
   if (!pathHint) return null
 
-  const wantsTop = /\b(top|beginning|start|header)\b/i.test(question) || /\bcomment\b/i.test(question)
+  const wantsTop =
+    /\b(top|beginning|start|header)\b/i.test(question) || /\bcomment\b/i.test(question)
   if (!wantsTop && !/\badd\b/i.test(question)) return null
 
   const absolute = await resolveWritablePath(pathHint, opts)

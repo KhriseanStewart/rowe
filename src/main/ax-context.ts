@@ -78,8 +78,8 @@ export async function readScreenContext(input: {
 
   let source: ScreenContext['source'] = 'empty'
   let text = ''
-  let from = mail?.from ?? outlook?.from
-  let subject = mail?.subject ?? outlook?.subject
+  const from = mail?.from ?? outlook?.from
+  const subject = mail?.subject ?? outlook?.subject
 
   if (selected) {
     source = 'selection'

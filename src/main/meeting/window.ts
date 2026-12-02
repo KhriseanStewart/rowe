@@ -4,11 +4,7 @@ import { is } from '@electron-toolkit/utils'
 import { excludeFromCapture } from '../exclude-from-capture'
 import { glassWindowOptions } from '../platform'
 import type { MeetingState } from './session'
-import {
-  DEFAULT_MEETING_SIZE,
-  MIN_MEETING_SIZE,
-  resolveMeetingBounds
-} from './window-bounds'
+import { DEFAULT_MEETING_SIZE, MIN_MEETING_SIZE, resolveMeetingBounds } from './window-bounds'
 
 let meetingWindow: BrowserWindow | undefined
 let placedOnce = false

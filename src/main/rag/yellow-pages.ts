@@ -121,7 +121,10 @@ export async function ensurePublicYellowPagesSeeded(): Promise<YellowPagesStatus
   return seedPublicYellowPages()
 }
 
-export async function importYellowPagesFile(path: string, replace = true): Promise<YellowPagesStatus> {
+export async function importYellowPagesFile(
+  path: string,
+  replace = true
+): Promise<YellowPagesStatus> {
   const raw = readFileSync(path, 'utf8')
   const entries = parseYellowPagesPayload(raw, path)
   if (!entries.length) {
@@ -191,7 +194,13 @@ export async function importYellowPagesEntries(
        rag_project_id = EXCLUDED.rag_project_id,
        error = NULL,
        updated_at = now()`,
-    [directoryId, PUBLIC_OWNER_ID, PUBLIC_DIRECTORY_NAME, projectId, JSON.stringify({ public: true })]
+    [
+      directoryId,
+      PUBLIC_OWNER_ID,
+      PUBLIC_DIRECTORY_NAME,
+      projectId,
+      JSON.stringify({ public: true })
+    ]
   )
   const dir = await pool.query<{ id: string }>(
     `SELECT id FROM yellow_pages_directories WHERE owner_id = $1 AND name = $2`,
@@ -205,9 +214,7 @@ export async function importYellowPagesEntries(
   }
 
   try {
-    const normalized = entries
-      .map(normalizeEntry)
-      .filter((entry) => entry.title.length > 0)
+    const normalized = entries.map(normalizeEntry).filter((entry) => entry.title.length > 0)
     if (!normalized.length) {
       throw new Error('No valid Yellow Pages entries to import.')
     }
@@ -298,7 +305,10 @@ export async function importYellowPagesEntries(
   return getYellowPagesStatus()
 }
 
-export function parseYellowPagesPayload(raw: string, pathHint = 'import.json'): YellowPagesEntryInput[] {
+export function parseYellowPagesPayload(
+  raw: string,
+  pathHint = 'import.json'
+): YellowPagesEntryInput[] {
   const trimmed = raw.trim()
   if (!trimmed) return []
   if (pathHint.toLowerCase().endsWith('.csv') || looksLikeCsv(trimmed)) {
@@ -309,12 +319,14 @@ export function parseYellowPagesPayload(raw: string, pathHint = 'import.json'): 
     return data.map((item) => normalizeEntry(item as YellowPagesEntryInput))
   }
   if (data && typeof data === 'object' && Array.isArray((data as { entries?: unknown }).entries)) {
-    return ((data as { entries: YellowPagesEntryInput[] }).entries).map(normalizeEntry)
+    return (data as { entries: YellowPagesEntryInput[] }).entries.map(normalizeEntry)
   }
   throw new Error('Expected a JSON array, { entries: [] }, or CSV of Yellow Pages listings.')
 }
 
-function normalizeEntry(input: YellowPagesEntryInput | Record<string, unknown>): YellowPagesEntryInput {
+function normalizeEntry(
+  input: YellowPagesEntryInput | Record<string, unknown>
+): YellowPagesEntryInput {
   const row = input as Record<string, unknown>
   const tags = row.tags
   return {

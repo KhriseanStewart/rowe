@@ -69,7 +69,9 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
           continue
         }
         if (!response.ok) {
-          lastError = new Error(`Embedding request failed (${response.status}) for model "${modelId}".`)
+          lastError = new Error(
+            `Embedding request failed (${response.status}) for model "${modelId}".`
+          )
           continue
         }
         const payload = (await response.json()) as {
@@ -97,7 +99,9 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
         : 'Embedding request failed (402). Indexed without vectors; keyword search still works.'
     )
   }
-  throw lastError instanceof Error ? lastError : new EmbeddingUnavailableError('Embedding request failed.')
+  throw lastError instanceof Error
+    ? lastError
+    : new EmbeddingUnavailableError('Embedding request failed.')
 }
 
 export async function embedQuery(question: string): Promise<number[] | null> {
@@ -155,7 +159,10 @@ function embeddingEndpoints(): Array<{ base: string; key: string }> {
     endpoints.push({ base: openrouterBase, key: openrouterKey })
   }
   if (gateway === 'openrouter' && openrouterKey) {
-    return [{ base: openrouterBase, key: openrouterKey }, ...endpoints.filter((e) => e.base !== openrouterBase)]
+    return [
+      { base: openrouterBase, key: openrouterKey },
+      ...endpoints.filter((e) => e.base !== openrouterBase)
+    ]
   }
   return endpoints
 }

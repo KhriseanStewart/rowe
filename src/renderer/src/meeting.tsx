@@ -106,19 +106,6 @@ function Meeting(): React.JSX.Element {
     return () => observer.disconnect()
   }, [])
 
-  useEffect(() => {
-    const wantMic = state.active && state.listening && state.micEnabled !== false
-    if (wantMic) {
-      void startMic()
-    } else {
-      stopMic()
-    }
-    return () => {
-      stopMic()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.active, state.listening, state.micEnabled])
-
   const startMic = async (): Promise<void> => {
     if (micRef.current.stream) {
       return
@@ -168,6 +155,18 @@ function Meeting(): React.JSX.Element {
     }
     micRef.current = {}
   }
+
+  useEffect(() => {
+    const wantMic = state.active && state.listening && state.micEnabled !== false
+    if (wantMic) {
+      void startMic()
+    } else {
+      stopMic()
+    }
+    return () => {
+      stopMic()
+    }
+  }, [state.active, state.listening, state.micEnabled])
 
   const fileName = (path: string): string => path.split(/[/\\]/).pop() || path
 
@@ -350,17 +349,13 @@ function Meeting(): React.JSX.Element {
 
           <div
             className={`min-h-0 flex-1 gap-2 ${
-              wide && hasAnswerPanel && !answerCollapsed
-                ? 'grid grid-cols-2'
-                : 'flex flex-col'
+              wide && hasAnswerPanel && !answerCollapsed ? 'grid grid-cols-2' : 'flex flex-col'
             }`}
           >
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-agent-stroke bg-agent-fill/40">
               <div className="flex shrink-0 items-center justify-between border-b border-agent-stroke px-2 py-1">
                 <span className="text-[11px] font-medium text-agent-text-soft">Transcript</span>
-                <span className="text-[10px] text-agent-text-soft">
-                  {selfLabel(state)} · Them
-                </span>
+                <span className="text-[10px] text-agent-text-soft">{selfLabel(state)} · Them</span>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-2">
                 {state.lines.length === 0 ? (

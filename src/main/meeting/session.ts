@@ -37,7 +37,12 @@ import { hasSpeech } from './vad'
 import { ensureWhisperModel, transcribePcmFloat32, transcribeWavFile } from './whisper'
 import { getGithubProfile } from '../github'
 import { getActiveUserId, getUserProfile } from '../users'
-import { createMeetingWindow, hideMeetingWindow, sendMeetingState, showMeetingWindow } from './window'
+import {
+  createMeetingWindow,
+  hideMeetingWindow,
+  sendMeetingState,
+  showMeetingWindow
+} from './window'
 
 export type MeetingState = {
   active: boolean
@@ -212,9 +217,7 @@ export function stopMeeting(): MeetingState {
   stopAudioCapture()
   stopMicBuffer()
   const finishedId = meetingId
-  const shouldSummarize = Boolean(
-    finishedId && (lines.length >= 2 || answers.length >= 1)
-  )
+  const shouldSummarize = Boolean(finishedId && (lines.length >= 2 || answers.length >= 1))
   if (meetingId) {
     persistNotes(true)
   }
@@ -306,9 +309,7 @@ export function selectTranscriptLine(id?: string): MeetingState {
 }
 
 export async function addMeetingFiles(sender?: Electron.WebContents): Promise<MeetingState> {
-  const window = sender
-    ? BrowserWindow.fromWebContents(sender)
-    : BrowserWindow.getFocusedWindow()
+  const window = sender ? BrowserWindow.fromWebContents(sender) : BrowserWindow.getFocusedWindow()
   const result = window
     ? await dialog.showOpenDialog(window, {
         title: 'Add meeting context files',
@@ -440,7 +441,11 @@ async function tickTranscribe(): Promise<void> {
 
 async function transcribeBytes(
   bytes: Uint8Array,
-  promptInput?: { speaker?: TranscriptSpeaker; selfName?: string; recentLines?: Array<{ speaker?: TranscriptSpeaker; text: string }> }
+  promptInput?: {
+    speaker?: TranscriptSpeaker
+    selfName?: string
+    recentLines?: Array<{ speaker?: TranscriptSpeaker; text: string }>
+  }
 ): Promise<string> {
   if (bytes.byteLength < 3200) {
     return ''
@@ -454,7 +459,11 @@ async function transcribeBytes(
 
 async function transcribePcm(
   pcm: Int16Array,
-  promptInput?: { speaker?: TranscriptSpeaker; selfName?: string; recentLines?: Array<{ speaker?: TranscriptSpeaker; text: string }> }
+  promptInput?: {
+    speaker?: TranscriptSpeaker
+    selfName?: string
+    recentLines?: Array<{ speaker?: TranscriptSpeaker; text: string }>
+  }
 ): Promise<string> {
   if (pcm.length < 1600) {
     return ''

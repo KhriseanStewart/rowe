@@ -130,7 +130,8 @@ export function installIpcSenderGuard(): void {
   }
 
   ipcMain.handle = (channel, handler) => originalHandle(channel, guardHandler(channel, handler))
-  ipcMain.handleOnce = (channel, handler) => originalHandleOnce(channel, guardHandler(channel, handler))
+  ipcMain.handleOnce = (channel, handler) =>
+    originalHandleOnce(channel, guardHandler(channel, handler))
   ipcMain.on = (channel, listener) => originalOn(channel, guardListener(channel, listener))
   ipcMain.addListener = ipcMain.on
   ipcMain.once = (channel, listener) => originalOnce(channel, guardListener(channel, listener))

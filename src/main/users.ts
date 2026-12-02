@@ -182,13 +182,17 @@ VALUES ('public', NULL, 'Rowe Public', 0)
 ON CONFLICT (id) DO NOTHING;
 `)
 
-  await db.query(`ALTER TABLE rag_projects DROP CONSTRAINT IF EXISTS rag_projects_source_type_check`)
+  await db.query(
+    `ALTER TABLE rag_projects DROP CONSTRAINT IF EXISTS rag_projects_source_type_check`
+  )
   await db.query(`
     ALTER TABLE rag_projects
       ADD CONSTRAINT rag_projects_source_type_check
       CHECK (source_type IN ('github', 'local', 'yellow_pages'))
   `)
-  await db.query(`ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'`)
+  await db.query(
+    `ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'`
+  )
 
   await db.query(`
 CREATE TABLE IF NOT EXISTS yellow_pages_directories (
@@ -268,7 +272,9 @@ export async function setAuthSession(input: {
   )
   await refreshPresenceStats()
   // Adopt legacy single-device RAG library into this signed-in user.
-  await getPool().query(`UPDATE rag_projects SET owner_id = $1 WHERE owner_id = 'rowe'`, [input.uid])
+  await getPool().query(`UPDATE rag_projects SET owner_id = $1 WHERE owner_id = 'rowe'`, [
+    input.uid
+  ])
   return mapUser(result.rows[0])
 }
 
@@ -296,7 +302,9 @@ export async function trackPresence(input: {
   await refreshPresenceStats()
 }
 
-export async function getUserProfile(userId = requireActiveUserId()): Promise<DbUserProfile | null> {
+export async function getUserProfile(
+  userId = requireActiveUserId()
+): Promise<DbUserProfile | null> {
   await migrateUsers()
   const result = await getPool().query<{
     username: string
@@ -343,8 +351,7 @@ export async function saveUserProfile(profile: DbUserProfile): Promise<DbUserPro
     goals: profile.goals?.trim().slice(0, 500) || null,
     preferredStyle: profile.preferredStyle?.trim().slice(0, 300) || null,
     timezone:
-      profile.timezone?.trim().slice(0, 80) ||
-      Intl.DateTimeFormat().resolvedOptions().timeZone
+      profile.timezone?.trim().slice(0, 80) || Intl.DateTimeFormat().resolvedOptions().timeZone
   }
   await getPool().query(
     `INSERT INTO user_profiles (
@@ -447,8 +454,7 @@ export async function saveUserPlan(planId: 'free' | 'pro'): Promise<DbUserPlan> 
   await migrateUsers()
   const definition = planDefinition(planId)
   const existing = await getUserPlan(uid)
-  const usage =
-    existing?.usage.periodKey === currentPeriodKey() ? existing.usage : emptyUsage()
+  const usage = existing?.usage.periodKey === currentPeriodKey() ? existing.usage : emptyUsage()
   const selectedAt = new Date().toISOString()
   await getPool().query(
     `INSERT INTO user_plans (

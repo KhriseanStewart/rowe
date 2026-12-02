@@ -5,7 +5,8 @@ import { readPresenceStats, type PresenceStats } from './auth/presence'
 import { useFirebaseUser } from './auth/useFirebaseUser'
 import { syncTokensSaved } from './auth/profile'
 import ChatMarkdown from './components/ChatMarkdown'
-import ChatSources, { splitMessageSources, uniqueCitations, type ChatCitation } from './components/ChatSources'
+import ChatSources from './components/ChatSources'
+import { splitMessageSources, uniqueCitations, type ChatCitation } from './lib/citations'
 import AgentTrail from './components/AgentTrail'
 import EditProposals, { type ChatFileEdit } from './components/EditProposals'
 import { parseRoweEditsFromText } from './lib/parseRoweEdits'
@@ -92,7 +93,10 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     void window.api.getAuthStatus().then(setAuth)
     void window.api.listHistory().then(setThreads)
-    void window.api.listProjects().then(setProjects).catch(() => undefined)
+    void window.api
+      .listProjects()
+      .then(setProjects)
+      .catch(() => undefined)
     void window.api
       .getActiveAgent()
       .then((agent) => setActiveAgentName(agent?.name ?? null))
@@ -101,7 +105,10 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     if (!showProjects) return
-    void window.api.listProjects().then(setProjects).catch(() => undefined)
+    void window.api
+      .listProjects()
+      .then(setProjects)
+      .catch(() => undefined)
   }, [showProjects])
 
   const openThread = async (id: string): Promise<void> => {
@@ -129,11 +136,19 @@ export default function App(): React.JSX.Element {
       setActiveAgentName(null)
     }
   }
-  useEffect(() => window.api.onRagDelta((chunk) => {
-    const id = streamingIdRef.current
-    if (!id) return
-    setMessages((current) => current.map((message) => message.id === id ? { ...message, text: message.text + chunk } : message))
-  }), [])
+  useEffect(
+    () =>
+      window.api.onRagDelta((chunk) => {
+        const id = streamingIdRef.current
+        if (!id) return
+        setMessages((current) =>
+          current.map((message) =>
+            message.id === id ? { ...message, text: message.text + chunk } : message
+          )
+        )
+      }),
+    []
+  )
 
   useEffect(
     () =>
@@ -219,7 +234,9 @@ export default function App(): React.JSX.Element {
         if (cancelled) return
         setGain(next)
         if (firebaseUser && next.ready) {
-          const synced = await syncTokensSaved(firebaseUser, next.tokensSaved).catch(() => next.tokensSaved)
+          const synced = await syncTokensSaved(firebaseUser, next.tokensSaved).catch(
+            () => next.tokensSaved
+          )
           if (!cancelled) setCloudTokensSaved(synced)
         }
       } catch {
@@ -459,7 +476,9 @@ export default function App(): React.JSX.Element {
         if (!currentAuth.trayFileAccess && !activeAgent?.attachmentPaths.length) {
           const access = await window.api.requestTrayFileAccess({ question: text })
           if (!access.granted) {
-            throw new Error('Folder access was not granted. Use /files when you are ready to add a folder.')
+            throw new Error(
+              'Folder access was not granted. Use /files when you are ready to add a folder.'
+            )
           }
           setAuth(await window.api.getAuthStatus())
         }
@@ -771,11 +790,14 @@ export default function App(): React.JSX.Element {
           <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">
             {showProjects
               ? 'Reference projects'
-              : (activeAgentName
-                  ? `Agent · ${activeAgentName}`
-                  : (threads.find((thread) => thread.id === threadId)?.title ?? 'Ask Rowe'))}
+              : activeAgentName
+                ? `Agent · ${activeAgentName}`
+                : (threads.find((thread) => thread.id === threadId)?.title ?? 'Ask Rowe')}
           </h1>
-          <div className="desktop-mode-toggle flex shrink-0 items-center rounded-full p-0.5" aria-label="Assistant mode">
+          <div
+            className="desktop-mode-toggle flex shrink-0 items-center rounded-full p-0.5"
+            aria-label="Assistant mode"
+          >
             <button
               type="button"
               className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${assistantMode === 'cursor' ? 'bg-agent-surface text-agent-text shadow-sm' : 'text-agent-text-soft hover:text-agent-text'}`}
@@ -891,7 +913,9 @@ export default function App(): React.JSX.Element {
                     </>
                   ) : (
                     <>
-                      <p className="desktop-empty-title text-[34px] font-semibold tracking-tight">Ask across your projects</p>
+                      <p className="desktop-empty-title text-[34px] font-semibold tracking-tight">
+                        Ask across your projects
+                      </p>
                       <p className="mx-auto mt-3 max-w-md text-[15px] leading-6 text-agent-text-soft">
                         {assistantMode === 'system'
                           ? 'System AI searches the selected repos, then answers with file and line citations.'
@@ -939,10 +963,12 @@ export default function App(): React.JSX.Element {
                           thinking={busy && !message.text}
                           showTrail={
                             message.id ===
-                              [...messages].reverse().find((item) => item.role === 'assistant')?.id
+                            [...messages].reverse().find((item) => item.role === 'assistant')?.id
                           }
                           trailActive={busy}
-                          canHandoff={assistantMode === 'system' && Boolean(message.citations?.length)}
+                          canHandoff={
+                            assistantMode === 'system' && Boolean(message.citations?.length)
+                          }
                           onHandoff={() => {
                             void (async () => {
                               if (busyRef.current) return
@@ -955,7 +981,8 @@ export default function App(): React.JSX.Element {
                                   sendToCursor: true
                                 })
                               } catch (error) {
-                                const err = error instanceof Error ? error.message : 'Handoff failed'
+                                const err =
+                                  error instanceof Error ? error.message : 'Handoff failed'
                                 setMessages((current) => [
                                   ...current,
                                   {
@@ -982,61 +1009,61 @@ export default function App(): React.JSX.Element {
               )}
             </div>
 
-            {(messages.length > 0 || selectedProjects.length > 0) ? (
-            <div className="mx-auto mb-2 flex w-[min(100%-48px,48rem)] items-center gap-2 overflow-auto pb-0.5 text-[12px] text-agent-text-soft">
-              <span className="shrink-0">Using:</span>
-              {selectedProjects.length ? (
-                selectedProjects.map((project) => (
+            {messages.length > 0 || selectedProjects.length > 0 ? (
+              <div className="mx-auto mb-2 flex w-[min(100%-48px,48rem)] items-center gap-2 overflow-auto pb-0.5 text-[12px] text-agent-text-soft">
+                <span className="shrink-0">Using:</span>
+                {selectedProjects.length ? (
+                  selectedProjects.map((project) => (
+                    <button
+                      key={project.id}
+                      type="button"
+                      className="desktop-chip shrink-0 rounded-full px-2.5 py-1 font-semibold hover:bg-agent-fill-strong"
+                      onClick={() => setShowProjects(true)}
+                    >
+                      {project.name}
+                    </button>
+                  ))
+                ) : (
                   <button
-                    key={project.id}
                     type="button"
-                    className="desktop-chip shrink-0 rounded-full px-2.5 py-1 font-semibold hover:bg-agent-fill-strong"
+                    className="ui-link shrink-0 text-[12px]"
                     onClick={() => setShowProjects(true)}
                   >
-                    {project.name}
+                    Select reference projects
                   </button>
-                ))
-              ) : (
-                <button
-                  type="button"
-                  className="ui-link shrink-0 text-[12px]"
-                  onClick={() => setShowProjects(true)}
-                >
-                  Select reference projects
-                </button>
-              )}
-            </div>
+                )}
+              </div>
             ) : null}
             {messages.length > 0 || selectedProjects.length >= 3 ? (
-            <form
-              className="desktop-composer mx-auto mb-7 flex w-[min(100%-48px,48rem)] items-center gap-2 rounded-[22px] py-1.5 pr-1.5 pl-4"
-              onSubmit={onSubmit}
-            >
-              <input
-                className="min-h-10 min-w-0 flex-1 border-0 bg-transparent text-[15px] text-agent-text outline-none placeholder:text-agent-text-soft"
-                value={value}
-                onChange={(event) => setValue(event.target.value)}
-                placeholder={
-                  busy
-                    ? 'Rowe is answering…'
-                    : canAsk
-                      ? 'Message Rowe'
-                      : (askBlockedReason ?? 'Ask Rowe')
-                }
-                disabled={!canAsk}
-                aria-label="Ask Rowe about reference projects"
-              />
-              <button
-                type="submit"
-                disabled={!canAsk || !value.trim() || busy}
-                aria-label="Send"
-                className="desktop-send grid size-10 place-items-center rounded-full bg-agent-accent text-white disabled:bg-agent-fill disabled:text-agent-text-soft"
+              <form
+                className="desktop-composer mx-auto mb-7 flex w-[min(100%-48px,48rem)] items-center gap-2 rounded-[22px] py-1.5 pr-1.5 pl-4"
+                onSubmit={onSubmit}
               >
-                <svg className="size-4 rotate-180" viewBox="0 0 16 16" fill="currentColor">
-                  <path d="M8 2.6a.7.7 0 0 1 .7.7v8.2l2.45-2.45a.7.7 0 1 1 1 1L8.5 14.2a.7.7 0 0 1-1 0L3.85 10.05a.7.7 0 1 1 1-1L7.3 11.5V3.3a.7.7 0 0 1 .7-.7Z" />
-                </svg>
-              </button>
-            </form>
+                <input
+                  className="min-h-10 min-w-0 flex-1 border-0 bg-transparent text-[15px] text-agent-text outline-none placeholder:text-agent-text-soft"
+                  value={value}
+                  onChange={(event) => setValue(event.target.value)}
+                  placeholder={
+                    busy
+                      ? 'Rowe is answering…'
+                      : canAsk
+                        ? 'Message Rowe'
+                        : (askBlockedReason ?? 'Ask Rowe')
+                  }
+                  disabled={!canAsk}
+                  aria-label="Ask Rowe about reference projects"
+                />
+                <button
+                  type="submit"
+                  disabled={!canAsk || !value.trim() || busy}
+                  aria-label="Send"
+                  className="desktop-send grid size-10 place-items-center rounded-full bg-agent-accent text-white disabled:bg-agent-fill disabled:text-agent-text-soft"
+                >
+                  <svg className="size-4 rotate-180" viewBox="0 0 16 16" fill="currentColor">
+                    <path d="M8 2.6a.7.7 0 0 1 .7.7v8.2l2.45-2.45a.7.7 0 1 1 1 1L8.5 14.2a.7.7 0 0 1-1 0L3.85 10.05a.7.7 0 1 1 1-1L7.3 11.5V3.3a.7.7 0 0 1 .7-.7Z" />
+                  </svg>
+                </button>
+              </form>
             ) : null}
           </>
         )}
@@ -1050,7 +1077,9 @@ export default function App(): React.JSX.Element {
           onClose={() => {
             setShowSettings(false)
             if (firebaseUser) {
-              void getUserPlan(firebaseUser).then(setUserPlan).catch(() => undefined)
+              void getUserPlan(firebaseUser)
+                .then(setUserPlan)
+                .catch(() => undefined)
             }
           }}
         />
@@ -1168,11 +1197,7 @@ function AssistantBubble({
           <span aria-label="Thinking">…</span>
         ) : null}
       </div>
-      <ChatSources
-        citations={parsed.citations}
-        active={active}
-        onSelect={setActive}
-      />
+      <ChatSources citations={parsed.citations} active={active} onSelect={setActive} />
       {canHandoff && onHandoff ? (
         <button type="button" className="ui-link mt-2 self-start text-[12px]" onClick={onHandoff}>
           Send selected references to Cursor

@@ -69,9 +69,11 @@ export function initTray(): void {
   createTrayWindow()
 
   const showShortcut = trayShowShortcut()
-  if (!globalShortcut.register(showShortcut, () => {
-    openTrayWindow()
-  })) {
+  if (
+    !globalShortcut.register(showShortcut, () => {
+      openTrayWindow()
+    })
+  ) {
     console.error(`Could not register ${showShortcut}`)
   }
 

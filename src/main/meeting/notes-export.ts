@@ -6,8 +6,7 @@ import { getMeetingNote, listMeetingNotes } from './notes'
 import { formatAllMeetingNotesText } from './notes-text'
 
 export type ExportMeetingNotesResult =
-  | { canceled: true }
-  | { canceled: false; path: string; count: number }
+  { canceled: true } | { canceled: false; path: string; count: number }
 
 /** Save every stored meeting note as one plain-text file. */
 export async function exportAllMeetingNotesTxt(
