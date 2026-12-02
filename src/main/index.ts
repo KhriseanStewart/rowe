@@ -1,4 +1,6 @@
 import './runtime-env'
+// Must load before anything that registers IPC handlers.
+import './web-security'
 import { app, shell, BrowserWindow, ipcMain, screen, session as electronSession } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
@@ -157,7 +159,7 @@ export function createWindow(): BrowserWindow {
         }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true
     }
   })
 
@@ -172,10 +174,7 @@ export function createWindow(): BrowserWindow {
     }
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
+  // Link / window.open handling is applied app-wide in ./web-security.
 
   loadRenderer(mainWindow, 'app')
   mainWindow.on('closed', () => {

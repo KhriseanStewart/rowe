@@ -18,7 +18,13 @@ export default defineConfig({
       }
     }
   },
-  preload: {},
+  preload: {
+    build: {
+      // Windows run with sandbox: true, where a preload can only require 'electron' and a
+      // few Node builtins — so third-party preload deps must be bundled in, not required.
+      externalizeDeps: { exclude: ['@electron-toolkit/preload'] }
+    }
+  },
   renderer: {
     build: {
       rollupOptions: {

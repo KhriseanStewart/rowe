@@ -202,7 +202,7 @@ function createChipWindow(): void {
     ...(process.platform === 'darwin' ? { type: 'panel' as const } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true
     }
   })
   chipWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })

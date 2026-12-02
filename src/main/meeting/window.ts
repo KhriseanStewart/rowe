@@ -42,7 +42,7 @@ export function createMeetingWindow(): BrowserWindow {
     ...(opaque ? {} : glassWindowOptions()),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true
     }
   })
 

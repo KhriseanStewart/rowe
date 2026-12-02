@@ -810,7 +810,7 @@ function createJarvisWindow(): void {
     ...glassWindowOptions(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true
     }
   })
 
@@ -850,7 +850,7 @@ function createCursorWindow(): void {
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true
     }
   })
 
