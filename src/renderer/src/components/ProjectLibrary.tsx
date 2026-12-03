@@ -28,7 +28,6 @@ type GithubRepo = {
   updatedAt: string
 }
 
-
 type ProjectLibraryProps = {
   projects: ReferenceProject[]
   onProjectsChange: Dispatch<SetStateAction<ReferenceProject[]>>
@@ -43,14 +42,14 @@ const minimumProjects = 3
 
 /** Electron wraps IPC throws as "Error invoking remote method 'x': Error: message". */
 function formatRemoteError(caught: unknown, fallback: string): string {
-  const raw = caught instanceof Error ? caught.message : typeof caught === 'string' ? caught : fallback
+  const raw =
+    caught instanceof Error ? caught.message : typeof caught === 'string' ? caught : fallback
   const cleaned = raw
     .replace(/^Error invoking remote method '[^']+':\s*/i, '')
     .replace(/^Error:\s*/i, '')
     .trim()
   return cleaned || fallback
 }
-
 
 export default function ProjectLibrary({
   projects,
@@ -69,7 +68,9 @@ export default function ProjectLibrary({
   const [connecting, setConnecting] = useState(false)
   const [repos, setRepos] = useState<GithubRepo[]>([])
   const [repoQuery, setRepoQuery] = useState('')
-  const [loadingRepos, setLoadingRepos] = useState(false)
+  const [loadingRepos, setLoadingRepos] = useState(
+    () => Boolean(github) && initialSource === 'github'
+  )
   const [pendingRepo, setPendingRepo] = useState<string | null>(null)
   const [pendingLocal, setPendingLocal] = useState<string | null>(null)
 
@@ -95,9 +96,22 @@ export default function ProjectLibrary({
     })
   }, [projects, repoQuery, repos])
 
-  useEffect(() => {
+  // Follow the parent's initialSource when it changes (adjusted during render).
+  const [prevInitialSource, setPrevInitialSource] = useState(initialSource)
+  if (prevInitialSource !== initialSource) {
+    setPrevInitialSource(initialSource)
     setSource(initialSource)
-  }, [initialSource])
+  }
+
+  // Mark repos as loading whenever the GitHub repo fetch below is (re)started.
+  const [repoFetchKey, setRepoFetchKey] = useState({ github, source })
+  if (repoFetchKey.github !== github || repoFetchKey.source !== source) {
+    setRepoFetchKey({ github, source })
+    if (github && source === 'github') {
+      setLoadingRepos(true)
+      setError('')
+    }
+  }
 
   // Keep the library list in sync with the DB (fixes empty UI while Add says "already in library").
   useEffect(() => {
@@ -120,8 +134,6 @@ export default function ProjectLibrary({
       return
     }
     let cancelled = false
-    setLoadingRepos(true)
-    setError('')
     void window.api
       .listGithubRepos()
       .then((next) => {
@@ -174,7 +186,10 @@ export default function ProjectLibrary({
           repo: repo.fullName,
           name: repo.name
         })
-        onProjectsChange((current) => [project, ...current.filter((item) => item.id !== project.id)])
+        onProjectsChange((current) => [
+          project,
+          ...current.filter((item) => item.id !== project.id)
+        ])
       }
     } catch (caught) {
       setError(formatRemoteError(caught, 'Could not add those GitHub projects.'))
@@ -185,7 +200,6 @@ export default function ProjectLibrary({
   }
 
   const browseDevice = async (): Promise<void> => {
-
     setError('')
     const picked = await window.api.pickLocalFolder()
     if (!picked?.path) {
@@ -226,15 +240,21 @@ export default function ProjectLibrary({
     if (!project) {
       return
     }
-    void window.api.selectProject(id, !project.selected).then(onProjectsChange).catch((caught: unknown) => {
-      setError(formatRemoteError(caught, 'Could not update that project.'))
-    })
+    void window.api
+      .selectProject(id, !project.selected)
+      .then(onProjectsChange)
+      .catch((caught: unknown) => {
+        setError(formatRemoteError(caught, 'Could not update that project.'))
+      })
   }
 
   const removeProject = (id: string): void => {
-    void window.api.removeProject(id).then(onProjectsChange).catch((caught: unknown) => {
-      setError(formatRemoteError(caught, 'Could not remove that project.'))
-    })
+    void window.api
+      .removeProject(id)
+      .then(onProjectsChange)
+      .catch((caught: unknown) => {
+        setError(formatRemoteError(caught, 'Could not remove that project.'))
+      })
   }
 
   return (
@@ -302,10 +322,14 @@ export default function ProjectLibrary({
                 </div>
                 <div className="repo-list">
                   {loadingRepos ? (
-                    <p className="px-3 py-10 text-center text-[13px] text-agent-text-soft">Loading…</p>
+                    <p className="px-3 py-10 text-center text-[13px] text-agent-text-soft">
+                      Loading…
+                    </p>
                   ) : availableRepos.length === 0 ? (
                     <p className="px-3 py-10 text-center text-[13px] text-agent-text-soft">
-                      {repos.length ? 'Every matching repo is already added.' : 'No repositories found.'}
+                      {repos.length
+                        ? 'Every matching repo is already added.'
+                        : 'No repositories found.'}
                     </p>
                   ) : (
                     availableRepos.slice(0, 30).map((repo) => (
@@ -342,8 +366,8 @@ export default function ProjectLibrary({
             ) : (
               <div className="mt-5 flex flex-col gap-3">
                 <p className="text-[12px] leading-5 text-agent-text-soft">
-                  Sign in with repo access to list private and public repositories, then choose which
-                  ones to add.
+                  Sign in with repo access to list private and public repositories, then choose
+                  which ones to add.
                 </p>
                 {githubTab === 'key' ? (
                   <>
@@ -413,11 +437,7 @@ export default function ProjectLibrary({
                   void browseDevice()
                 }}
               >
-                {adding
-                  ? pendingLocal
-                    ? 'Adding…'
-                    : 'Waiting…'
-                  : 'Browse for a folder…'}
+                {adding ? (pendingLocal ? 'Adding…' : 'Waiting…') : 'Browse for a folder…'}
               </button>
               <p className="text-center text-[12px] text-agent-text-soft">
                 Choose the project folder you want Rowe to index.
@@ -437,13 +457,13 @@ export default function ProjectLibrary({
               {projects
                 .filter((project) => project.source !== 'yellow_pages')
                 .map((project) => (
-                <ProjectCard
-                  key={project.id}
-                  project={project}
-                  onToggle={() => toggleProject(project.id)}
-                  onRemove={() => removeProject(project.id)}
-                />
-              ))}
+                  <ProjectCard
+                    key={project.id}
+                    project={project}
+                    onToggle={() => toggleProject(project.id)}
+                    onRemove={() => removeProject(project.id)}
+                  />
+                ))}
             </div>
           </section>
         ) : null}
@@ -502,7 +522,9 @@ function ProjectCard({
                 ? `${project.files} files${project.chunks ? ` · ${project.chunks} chunks` : ''}`
                 : shortPath(project.location)}
         </p>
-        {project.error ? <p className="truncate text-[12px] text-agent-danger">{project.error}</p> : null}
+        {project.error ? (
+          <p className="truncate text-[12px] text-agent-danger">{project.error}</p>
+        ) : null}
       </div>
       <button
         type="button"
@@ -526,7 +548,13 @@ function CheckIcon(): React.JSX.Element {
 
 function TrashIcon(): React.JSX.Element {
   return (
-    <svg className="size-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+    <svg
+      className="size-3.5"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+    >
       <path d="M3.2 4.5h9.6M6.1 4.5V3h3.8v1.5m-6 0 .5 8.5h7.2l.5-8.5M6.8 7v3.8m2.4-3.8v3.8" />
     </svg>
   )

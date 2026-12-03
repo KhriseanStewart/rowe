@@ -2,7 +2,13 @@ import { createHash, randomUUID } from 'crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { extname, join, relative } from 'path'
 import { getPool, vectorEnabled } from './db'
-import { embedTexts, embeddingModel, embeddingsConfigured, toVectorLiteral, EmbeddingUnavailableError } from './embeddings'
+import {
+  embedTexts,
+  embeddingModel,
+  embeddingsConfigured,
+  toVectorLiteral,
+  EmbeddingUnavailableError
+} from './embeddings'
 import { ragEvents } from './events'
 
 const SKIP_DIRS = new Set([
@@ -210,7 +216,11 @@ export function collectFiles(root: string): {
       continue
     }
     for (const entry of entries) {
-      if (SKIP_DIRS.has(entry.name) || SECRET_FILES.test(entry.name) || SECRET_EXT.test(entry.name)) {
+      if (
+        SKIP_DIRS.has(entry.name) ||
+        SECRET_FILES.test(entry.name) ||
+        SECRET_EXT.test(entry.name)
+      ) {
         skipped.push(entry.name)
         continue
       }
@@ -261,9 +271,13 @@ export function chunkText(
     symbol: string | null
     content: string
   }> = []
-  for (let start = 0; start < lines.length; ) {
+  for (let start = 0; start < lines.length;) {
     let end = Math.min(lines.length, start + CHUNK_LINES)
-    for (let i = Math.min(end - 1, lines.length - 1); i > start + Math.floor(CHUNK_LINES * 0.55); i -= 1) {
+    for (
+      let i = Math.min(end - 1, lines.length - 1);
+      i > start + Math.floor(CHUNK_LINES * 0.55);
+      i -= 1
+    ) {
       if (symbols[i] && i > start) {
         end = i
         break

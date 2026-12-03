@@ -1,11 +1,7 @@
 import { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import {
-  defaultPdfFilename,
-  documentTitle,
-  parseDocumentBlock
-} from '../lib/document-block'
+import { defaultPdfFilename, documentTitle, parseDocumentBlock } from '../lib/document-block'
 
 type ChatMarkdownProps = {
   text: string
@@ -26,8 +22,14 @@ function stripRoweEditFences(value: string): string {
     .replace(/\bresponse\s+safety\s*:\s*\w+/gi, '')
     .replace(/\b(?:user\s+|model\s+)?safety\s*:\s*\w+/gi, '')
     .replace(/^\s*(?:user\s+|response\s+|model\s+)?safety\s*:\s*.+$/gim, '')
-    .replace(/\[?(?:list_dir|read_file|write_file|mkdir|delete_path|path_exists|run_shell|patch_file)\s*\([^\)]*\)\]?/gi, '')
-    .replace(/^[\s>*•\-]*✓?\s*(?:Read|Wrote|Patched|Deleted|Created|Shell|Indexed|Applied)[^\n]*$/gim, '')
+    .replace(
+      /\[?(?:list_dir|read_file|write_file|mkdir|delete_path|path_exists|run_shell|patch_file)\s*\([^)]*\)\]?/gi,
+      ''
+    )
+    .replace(
+      /^[\s>*•-]*✓?\s*(?:Read|Wrote|Patched|Deleted|Created|Shell|Indexed|Applied)[^\n]*$/gim,
+      ''
+    )
     .replace(/^\s*(?:\/Users\/|~\/|[A-Za-z]:\\)[^\n]*?(?:\(\d+\s*chars[^)]*\))?\s*$/gim, '')
     .replace(/\(\d+\s*chars(?:[^)]*)?\)/gi, '')
     .replace(/\n{3,}/g, '\n\n')
@@ -101,7 +103,9 @@ function ChatMarkdown({
     const title = documentTitle(doc.meta)
     const file = defaultPdfFilename(doc.meta)
     const preview =
-      doc.markdownBody.length > 900 ? `${doc.markdownBody.slice(0, 900).trimEnd()}…` : doc.markdownBody
+      doc.markdownBody.length > 900
+        ? `${doc.markdownBody.slice(0, 900).trimEnd()}…`
+        : doc.markdownBody
 
     return (
       <div className="group/copy relative">

@@ -4,3 +4,9 @@ pnpm-lock.yaml
 LICENSE.md
 tsconfig.json
 tsconfig.*.json
+package-lock.json
+functions/package-lock.json
+bun.lock
+resources
+build
+.snip

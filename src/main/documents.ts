@@ -14,9 +14,7 @@ export type ExportDocumentPdfInput = {
   meta?: DocumentExportMeta
 }
 
-export type ExportDocumentPdfResult =
-  | { canceled: true }
-  | { canceled: false; path: string }
+export type ExportDocumentPdfResult = { canceled: true } | { canceled: false; path: string }
 
 function sanitizeAccent(value: string | undefined): string | undefined {
   if (!value) return undefined

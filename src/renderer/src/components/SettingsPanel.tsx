@@ -23,17 +23,21 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
   const [logs, setLogs] = useState<UsageLogEntry[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => Boolean(user))
+
+  // When the signed-in user changes, drop the previous user's data and mark loading
+  // (adjusted during render; the effect below only does the async fetch).
+  const [loadedUser, setLoadedUser] = useState(user)
+  if (loadedUser !== user) {
+    setLoadedUser(user)
+    setPlan(null)
+    setLogs([])
+    setLoading(Boolean(user))
+  }
 
   useEffect(() => {
-    if (!user) {
-      setPlan(null)
-      setLogs([])
-      setLoading(false)
-      return
-    }
+    if (!user) return
     let cancelled = false
-    setLoading(true)
     void Promise.all([getUserPlan(user), listUsageLogs(user, 12)])
       .then(([nextPlan, nextLogs]) => {
         if (cancelled) return
@@ -70,7 +74,9 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
 
   const remaining = plan ? remainingBudgetUsd(plan) : 0
   const spent = plan ? Math.max(0, plan.openRouterBudgetUsd - remaining) : 0
-  const spendPct = plan ? Math.min(100, (spent / Math.max(plan.openRouterBudgetUsd, 0.01)) * 100) : 0
+  const spendPct = plan
+    ? Math.min(100, (spent / Math.max(plan.openRouterBudgetUsd, 0.01)) * 100)
+    : 0
 
   return (
     <div className="ui-overlay z-40">

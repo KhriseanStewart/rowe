@@ -164,7 +164,10 @@ function createMacAxReader(): (point: { x: number; y: number }) => CursorKind {
       }
     }
 
-    if (roles.some((role) => role === 'AXStaticText') && roles.some((role) => TEXT_ANCESTORS.has(role))) {
+    if (
+      roles.some((role) => role === 'AXStaticText') &&
+      roles.some((role) => TEXT_ANCESTORS.has(role))
+    ) {
       return 'text'
     }
 
@@ -286,7 +289,15 @@ function createMacNsCursorReader(): () => CursorRead {
       return { kind: 'pointer', trusted: true }
     }
 
-    const fromPixels = kindFromCursorImage(image, tiffSel, lengthSel, bytesSel, msgSend, msgSendU64, memcpy)
+    const fromPixels = kindFromCursorImage(
+      image,
+      tiffSel,
+      lengthSel,
+      bytesSel,
+      msgSend,
+      msgSendU64,
+      memcpy
+    )
     if (fromPixels) {
       return { kind: fromPixels, trusted: true }
     }
@@ -440,8 +451,12 @@ function createWindowsReader(): (point: { x: number; y: number }) => CursorAppea
   const GetCursorInfo = user32.func('bool __stdcall GetCursorInfo(_Inout_ CURSORINFO *info)')
   const LoadCursorW = user32.func('void * __stdcall LoadCursorW(void *instance, uintptr id)')
   const GetIconInfo = user32.func('bool __stdcall GetIconInfo(void *cursor, _Out_ ICONINFO *info)')
-  const GetObjectW = gdi32.func('int __stdcall GetObjectW(void *object, int size, _Out_ BITMAP *out)')
-  const GetBitmapBits = gdi32.func('int __stdcall GetBitmapBits(void *bitmap, int count, _Out_ uint8 *bits)')
+  const GetObjectW = gdi32.func(
+    'int __stdcall GetObjectW(void *object, int size, _Out_ BITMAP *out)'
+  )
+  const GetBitmapBits = gdi32.func(
+    'int __stdcall GetBitmapBits(void *bitmap, int count, _Out_ uint8 *bits)'
+  )
   const DeleteObject = gdi32.func('bool __stdcall DeleteObject(void *object)')
   void IconInfo
   void Bitmap
@@ -518,7 +533,9 @@ function createWindowsReader(): (point: { x: number; y: number }) => CursorAppea
 
     let fromPixels: CursorKind | undefined
     if (source && bitmap.bmWidth > 0 && bitmap.bmHeight > 0 && bitmap.bmBitsPixel === 32) {
-      const height = icon.hbmColor ? bitmap.bmHeight : Math.floor(bitmap.bmHeight / 2) || bitmap.bmHeight
+      const height = icon.hbmColor
+        ? bitmap.bmHeight
+        : Math.floor(bitmap.bmHeight / 2) || bitmap.bmHeight
       const bytes = Buffer.alloc(bitmap.bmWidthBytes * height)
       if (GetBitmapBits(source, bytes.length, bytes) > 0) {
         fromPixels = kindFromWindowsBits(bytes, bitmap.bmWidth, height, bitmap.bmWidthBytes)
@@ -537,7 +554,10 @@ function createWindowsReader(): (point: { x: number; y: number }) => CursorAppea
     }
 
     const width = bitmap.bmWidth || 32
-    const height = Math.max(1, icon.hbmColor ? bitmap.bmHeight : Math.floor(bitmap.bmHeight / 2) || 32)
+    const height = Math.max(
+      1,
+      icon.hbmColor ? bitmap.bmHeight : Math.floor(bitmap.bmHeight / 2) || 32
+    )
     return { kind: stock ?? kindFromHotspot(icon.xHotspot, icon.yHotspot, width, height) }
   }
 }

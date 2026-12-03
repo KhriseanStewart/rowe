@@ -9,14 +9,11 @@ export type FirebaseAuthState = {
 
 export function useFirebaseUser(): FirebaseAuthState {
   const [user, setUser] = useState<User | null>(null)
+  // Loading only while Firebase is configured and hasn't reported auth state yet.
   const [loading, setLoading] = useState(() => firebaseReady())
 
   useEffect(() => {
-    if (!firebaseReady()) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
+    if (!firebaseReady()) return
     return onAuthStateChanged(getFirebaseAuth(), (next) => {
       setUser(next)
       setLoading(false)

@@ -1,13 +1,7 @@
 import { EventEmitter } from 'events'
 
 export type AgentProgressPhase =
-  | 'planning'
-  | 'thinking'
-  | 'reading'
-  | 'writing'
-  | 'shell'
-  | 'indexing'
-  | 'task'
+  'planning' | 'thinking' | 'reading' | 'writing' | 'shell' | 'indexing' | 'task'
 
 export type AgentProgressEvent = {
   phase: AgentProgressPhase

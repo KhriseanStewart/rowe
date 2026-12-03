@@ -87,7 +87,8 @@ for (const key of missing) {
     ['pack', `${target.pkg}@${version}`, '--pack-destination', work, '--silent'],
     {
       cwd: root,
-      encoding: 'utf8'
+      encoding: 'utf8',
+      shell: process.platform === 'win32'
     }
   ).trim()
   const archive = join(work, packed.split('\n').at(-1) ?? packed)

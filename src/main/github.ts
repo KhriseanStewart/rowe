@@ -97,7 +97,10 @@ export async function listGithubRepos(): Promise<GithubRepo[]> {
         html_url?: string
         updated_at?: string
       }>
-    >(`/user/repos?per_page=100&page=${page}&sort=updated&affiliation=owner,collaborator,organization_member`, token)
+    >(
+      `/user/repos?per_page=100&page=${page}&sort=updated&affiliation=owner,collaborator,organization_member`,
+      token
+    )
     if (!payload.length) {
       break
     }
