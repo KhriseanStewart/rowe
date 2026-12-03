@@ -29,7 +29,12 @@ function platformKey() {
 
 async function latestRelease() {
   const response = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'rowe-snip-download' }
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'rowe-snip-download',
+      // CI runners share an IP, so unauthenticated calls hit GitHub's rate limit.
+      ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {})
+    }
   })
   if (!response.ok) {
     throw new Error(`GitHub releases failed: ${response.status}`)

@@ -76,6 +76,29 @@ npm run build:mac     # macOS
 npm run build:linux   # Linux
 ```
 
+### Releases
+
+Pushing a version tag builds the installers and publishes them as a GitHub Release:
+
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+The [Release workflow](.github/workflows/release.yml) builds a Windows installer (`rowe-1.2.0-setup.exe`) and macOS disk images for Apple silicon and Intel (`rowe-1.2.0-arm64.dmg`, `rowe-1.2.0-x64.dmg`). The app version comes from the tag. To install the latest release:
+
+```bash
+# macOS
+curl -fsSL https://raw.githubusercontent.com/KhriseanStewart/rowe/main/scripts/install.sh | bash
+```
+
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/KhriseanStewart/rowe/main/scripts/install.ps1 | iex
+```
+
+Set `MAIN_VITE_SUPABASE_URL`, `MAIN_VITE_SUPABASE_PUBLISHABLE_KEY` and `MAIN_VITE_MOPPOO_URL` under Settings → Secrets and variables → Actions, so releases sign in to the hosted project. The builds are not code-signed yet: Windows SmartScreen may warn, and the macOS app is ad-hoc signed (the install script clears the download quarantine).
+
 Release builds can bake in the public defaults with `MAIN_VITE_SUPABASE_URL`, `MAIN_VITE_SUPABASE_PUBLISHABLE_KEY` and `MAIN_VITE_MOPPOO_URL`.
 
 ### Checks

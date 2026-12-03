@@ -43,8 +43,12 @@ mac:
     - NSRemovableVolumesUsageDescription: Rowe needs access to volumes you select so System AI can read project files you allow.
     - NSScreenCaptureUsageDescription: Rowe captures your screen when Companion is on so it can answer questions about what you click.
   notarize: false
+  # Release builds are ad-hoc signed (see .github/workflows/release.yml), and
+  # hardened runtime would reject Electron's own pre-signed frameworks then.
+  # Turn it back on together with notarization once there is a Developer ID.
+  hardenedRuntime: false
 dmg:
-  artifactName: ${name}-${version}.${ext}
+  artifactName: ${name}-${version}-${arch}.${ext}
 linux:
   icon: build/icon.png
   target:
