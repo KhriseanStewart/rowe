@@ -121,7 +121,8 @@ jobs:
       - name: No secrets in the bundle
         shell: bash
         run: |
-          if grep -rEl "sb_secret_|sk-ant-|sk-or-v1-|service_role" out/; then
+          # Key formats only: the bundled SQL legitimately names the service_role role.
+          if grep -rEl "sk-ant-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Za-z0-9]{20,}|sk-(proj-)?[A-Za-z0-9]{32,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|sb_secret_[A-Za-z0-9_-]{10,}|postgres(ql)?://[^\"'[:space:]]*:[^@\"'[:space:]]+@" out/; then
             echo "::error::A secret ended up in the app bundle"
             exit 1
           fi
