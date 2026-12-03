@@ -197,10 +197,12 @@ function suite(
         ['README.md']
       )
       const files = await store.projectFiles([projectId])
-      assert.deepEqual(
-        files.map((f) => f.path),
-        ['package-lock.json', 'README.md', 'src/auth/login.ts'].sort()
-      )
+      // Row order follows the database's collation, so compare as a set.
+      assert.deepEqual(files.map((f) => f.path).sort(), [
+        'README.md',
+        'package-lock.json',
+        'src/auth/login.ts'
+      ])
       const manifests = await store.projectManifests([projectId])
       assert.deepEqual(
         manifests.map((m) => m.path),
