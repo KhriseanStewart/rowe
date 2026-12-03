@@ -53,7 +53,51 @@ jobs:
       - name: Verify no secrets were inlined into the bundle
         shell: bash
         run: |
-          if grep -rEl "sk-or-v1-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}" out; then
+          if grep -rEl "sk-or-v1-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|sb_secret_[A-Za-z0-9_-]{10,}|postgres(ql)?://[^\"'[:space:]]*:[^@\"'[:space:]]+@" out; then
             echo "::error::Secret-looking value found in build output"
+            exit 1
+          fi
+
+  database:
+    # Applies supabase/migrations to Postgres + pgvector and checks row-level security.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Policy and function checks
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: bash scripts/test-supabase-sql.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Library store on Postgres and SQLite
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: node --import tsx --test src/main/rag/store/store.test.ts
+
+      - name: No service keys or database passwords committed
+        run: |
+          if git grep -nE "sb_secret_[A-Za-z0-9_-]{10,}|service_role\"?[[:space:]]*[:=][[:space:]]*\"?eyJ|postgres(ql)?://[^\"'[:space:]]*:[^@\"'[:space:]$]+@[^\"'[:space:]]*supabase" -- . ':!.github/workflows/ci.yml'; then
+            echo "::error::A Supabase secret or database password is committed"
             exit 1
           fi

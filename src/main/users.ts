@@ -1,10 +1,10 @@
-import { randomUUID } from 'crypto'
-import { getPool, migrateRag } from './rag/db'
-import { updateSettings, type LocalPlan } from './settings'
-
-let activeUserId: string | undefined
-let usersMigrated = false
-let usersMigrating: Promise<void> | undefined
+import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { app } from 'electron'
+import { localAccounts } from './database'
+import { currentUser } from './supabase/auth'
+import { db, must } from './supabase/client'
+import { getSettings, updateSettings, type LocalPlan } from './settings'
 
 export type DbUser = {
   id: string
@@ -65,221 +65,60 @@ export type PresenceStats = {
 }
 
 export function getActiveUserId(): string | undefined {
-  return activeUserId
+  return currentUser()?.id
 }
 
 export function requireActiveUserId(): string {
-  if (!activeUserId) {
+  const id = getActiveUserId()
+  if (!id) {
     throw new Error('Sign in to continue.')
   }
-  return activeUserId
+  return id
 }
 
-/** Prefer signed-in Firebase uid for RAG tenancy; fall back to legacy 'rowe'. */
-export function ragOwnerId(): string {
-  return activeUserId || 'rowe'
+type AccountRow = {
+  user_id: string
+  first_seen_at: string
+  last_active_at: string
+  session_count: number
+  github_login: string | null
+  cursor_connected: boolean
+  platform: string | null
+  tokens_saved: number | string
 }
 
-export function migrateUsers(): Promise<void> {
-  if (usersMigrated) return Promise.resolve()
-  usersMigrating ??= runUsersMigration().finally(() => {
-    usersMigrating = undefined
-  })
-  return usersMigrating
-}
-
-async function runUsersMigration(): Promise<void> {
-  await migrateRag()
-  const db = getPool()
-
-  await db.query(`
-CREATE TABLE IF NOT EXISTS users (
-  id text PRIMARY KEY,
-  email text,
-  name text,
-  photo text,
-  first_seen_at timestamptz NOT NULL DEFAULT now(),
-  last_active_at timestamptz NOT NULL DEFAULT now(),
-  session_count integer NOT NULL DEFAULT 0,
-  github_login text,
-  cursor_connected boolean NOT NULL DEFAULT false,
-  platform text,
-  tokens_saved integer NOT NULL DEFAULT 0,
-  tokens_saved_updated_at timestamptz,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS user_profiles (
-  user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  username text NOT NULL,
-  roles text[] NOT NULL DEFAULT '{}',
-  company text,
-  industry text,
-  experience text,
-  goals text,
-  preferred_style text,
-  timezone text,
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS user_plans (
-  user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  plan_id text NOT NULL CHECK (plan_id IN ('free', 'pro')),
-  plan_name text NOT NULL,
-  price_usd numeric NOT NULL DEFAULT 0,
-  openrouter_budget_usd numeric NOT NULL DEFAULT 9,
-  status text NOT NULL DEFAULT 'active' CHECK (status IN ('active')),
-  selected_at timestamptz,
-  period_key text NOT NULL,
-  openrouter_spend_usd numeric NOT NULL DEFAULT 0,
-  prompt_tokens bigint NOT NULL DEFAULT 0,
-  completion_tokens bigint NOT NULL DEFAULT 0,
-  ask_count integer NOT NULL DEFAULT 0,
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS usage_logs (
-  id uuid PRIMARY KEY,
-  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  at timestamptz NOT NULL DEFAULT now(),
-  source text NOT NULL DEFAULT 'app',
-  period_key text NOT NULL,
-  openrouter_spend_usd numeric NOT NULL DEFAULT 0,
-  prompt_tokens integer NOT NULL DEFAULT 0,
-  completion_tokens integer NOT NULL DEFAULT 0,
-  ask_count integer NOT NULL DEFAULT 0,
-  total_openrouter_spend_usd numeric NOT NULL DEFAULT 0,
-  total_prompt_tokens bigint NOT NULL DEFAULT 0,
-  total_completion_tokens bigint NOT NULL DEFAULT 0,
-  total_ask_count integer NOT NULL DEFAULT 0
-);
-
-CREATE INDEX IF NOT EXISTS usage_logs_user_at_idx ON usage_logs(user_id, at DESC);
-
-CREATE TABLE IF NOT EXISTS user_events (
-  id uuid PRIMARY KEY,
-  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name text NOT NULL,
-  payload jsonb NOT NULL DEFAULT '{}',
-  at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS user_events_user_at_idx ON user_events(user_id, at DESC);
-
-CREATE TABLE IF NOT EXISTS presence_stats (
-  id text PRIMARY KEY DEFAULT 'global',
-  active_last_5m integer NOT NULL DEFAULT 0,
-  active_last_24h integer NOT NULL DEFAULT 0,
-  users integer NOT NULL DEFAULT 0,
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-INSERT INTO presence_stats (id) VALUES ('global') ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO users (id, email, name, session_count)
-VALUES ('public', NULL, 'Rowe Public', 0)
-ON CONFLICT (id) DO NOTHING;
-`)
-
-  await db.query(
-    `ALTER TABLE rag_projects DROP CONSTRAINT IF EXISTS rag_projects_source_type_check`
-  )
-  await db.query(`
-    ALTER TABLE rag_projects
-      ADD CONSTRAINT rag_projects_source_type_check
-      CHECK (source_type IN ('github', 'local', 'yellow_pages'))
-  `)
-  await db.query(
-    `ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'`
-  )
-
-  await db.query(`
-CREATE TABLE IF NOT EXISTS yellow_pages_directories (
-  id uuid PRIMARY KEY,
-  owner_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name text NOT NULL,
-  status text NOT NULL DEFAULT 'pending'
-    CHECK (status IN ('pending', 'indexing', 'ready', 'failed')),
-  entry_count integer NOT NULL DEFAULT 0,
-  rag_project_id uuid REFERENCES rag_projects(id) ON DELETE SET NULL,
-  metadata jsonb NOT NULL DEFAULT '{}',
-  error text,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (owner_id, name)
-);
-
-CREATE TABLE IF NOT EXISTS yellow_pages_entries (
-  id uuid PRIMARY KEY,
-  directory_id uuid NOT NULL REFERENCES yellow_pages_directories(id) ON DELETE CASCADE,
-  title text NOT NULL,
-  category text,
-  phone text,
-  email text,
-  website text,
-  address text,
-  city text,
-  region text,
-  country text,
-  tags text[] NOT NULL DEFAULT '{}',
-  body text,
-  metadata jsonb NOT NULL DEFAULT '{}',
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS yellow_pages_entries_directory_idx ON yellow_pages_entries(directory_id);
-CREATE INDEX IF NOT EXISTS yellow_pages_entries_category_idx ON yellow_pages_entries(category);
-`)
-
-  usersMigrated = true
-}
-
-export async function setAuthSession(input: {
-  uid: string
-  email?: string | null
-  name?: string | null
-  photo?: string | null
-}): Promise<DbUser> {
-  await migrateUsers()
-  activeUserId = input.uid
-  const db = getPool()
-  const result = await db.query<{
-    id: string
-    email: string | null
-    name: string | null
-    photo: string | null
-    first_seen_at: Date
-    last_active_at: Date
-    session_count: number
-    github_login: string | null
-    cursor_connected: boolean
-    platform: string | null
-    tokens_saved: number
-  }>(
-    `INSERT INTO users (id, email, name, photo, first_seen_at, last_active_at, session_count, updated_at)
-     VALUES ($1, $2, $3, $4, now(), now(), 1, now())
-     ON CONFLICT (id) DO UPDATE SET
-       email = COALESCE(EXCLUDED.email, users.email),
-       name = COALESCE(EXCLUDED.name, users.name),
-       photo = COALESCE(EXCLUDED.photo, users.photo),
-       last_active_at = now(),
-       session_count = users.session_count + 1,
-       updated_at = now()
-     RETURNING *`,
-    [input.uid, input.email ?? null, input.name ?? null, input.photo ?? null]
-  )
-  await refreshPresenceStats()
-  // Adopt legacy single-device RAG library into this signed-in user.
-  await getPool().query(`UPDATE rag_projects SET owner_id = $1 WHERE owner_id = 'rowe'`, [
-    input.uid
-  ])
-  return mapUser(result.rows[0])
-}
-
-export function clearAuthSession(): void {
-  activeUserId = undefined
+/** Records a sign-in for the person Supabase says is signed in. */
+export async function setAuthSession(): Promise<DbUser> {
+  const user = currentUser()
+  if (!user) throw new Error('Sign in to continue.')
+  if (localAccounts()) {
+    const at = new Date().toISOString()
+    if (!getSettings().plan) mirrorLocalPlan(localPlan())
+    return {
+      id: user.id,
+      name: user.name,
+      firstSeenAt: at,
+      lastActiveAt: at,
+      sessionCount: 1,
+      cursorConnected: false,
+      platform: process.platform,
+      tokensSaved: 0
+    }
+  }
+  const row = must<AccountRow>(await db().rpc('start_session', { p_platform: process.platform }))
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    photo: user.avatar,
+    firstSeenAt: row.first_seen_at,
+    lastActiveAt: row.last_active_at,
+    sessionCount: row.session_count,
+    githubLogin: row.github_login || undefined,
+    cursorConnected: row.cursor_connected,
+    platform: row.platform || undefined,
+    tokensSaved: Number(row.tokens_saved) || 0
+  }
 }
 
 export async function trackPresence(input: {
@@ -287,44 +126,40 @@ export async function trackPresence(input: {
   cursor?: boolean
   platform?: string | null
 }): Promise<void> {
-  const uid = requireActiveUserId()
-  await migrateUsers()
-  await getPool().query(
-    `UPDATE users
-        SET last_active_at = now(),
-            updated_at = now(),
-            github_login = COALESCE($2, github_login),
-            cursor_connected = COALESCE($3, cursor_connected),
-            platform = COALESCE($4, platform)
-      WHERE id = $1`,
-    [uid, input.github ?? null, input.cursor ?? null, input.platform ?? null]
+  requireActiveUserId()
+  if (localAccounts()) return
+  must(
+    await db().rpc('track_presence', {
+      p_github: input.github ?? null,
+      p_cursor: input.cursor ?? null,
+      p_platform: input.platform ?? null
+    })
   )
-  await refreshPresenceStats()
 }
 
-export async function getUserProfile(
-  userId = requireActiveUserId()
-): Promise<DbUserProfile | null> {
-  await migrateUsers()
-  const result = await getPool().query<{
-    username: string
-    roles: string[]
-    company: string | null
-    industry: string | null
-    experience: string | null
-    goals: string | null
-    preferred_style: string | null
-    timezone: string | null
-    tokens_saved: number
-  }>(
-    `SELECT p.username, p.roles, p.company, p.industry, p.experience, p.goals,
-            p.preferred_style, p.timezone, u.tokens_saved
-       FROM user_profiles p
-       JOIN users u ON u.id = p.user_id
-      WHERE p.user_id = $1`,
-    [userId]
-  )
-  const row = result.rows[0]
+type ProfileRow = {
+  username: string
+  roles: string[] | null
+  company: string | null
+  industry: string | null
+  experience: string | null
+  goals: string | null
+  preferred_style: string | null
+  timezone: string | null
+}
+
+export async function getUserProfile(): Promise<DbUserProfile | null> {
+  requireActiveUserId()
+  if (localAccounts()) return readLocalProfile()
+  const [profile, account] = await Promise.all([
+    db()
+      .from('user_profiles')
+      .select('username, roles, company, industry, experience, goals, preferred_style, timezone')
+      .maybeSingle(),
+    db().from('accounts').select('tokens_saved').maybeSingle()
+  ])
+  const row = must<ProfileRow | null>(profile)
+  const tokens = must<{ tokens_saved: number | string } | null>(account)
   if (!row) return null
   return {
     username: row.username,
@@ -335,13 +170,12 @@ export async function getUserProfile(
     goals: row.goals || undefined,
     preferredStyle: row.preferred_style || undefined,
     timezone: row.timezone || undefined,
-    tokensSaved: row.tokens_saved
+    tokensSaved: Number(tokens?.tokens_saved) || 0
   }
 }
 
 export async function saveUserProfile(profile: DbUserProfile): Promise<DbUserProfile> {
   const uid = requireActiveUserId()
-  await migrateUsers()
   const normalized = {
     username: profile.username.trim().slice(0, 60),
     roles: profile.roles.slice(0, 2),
@@ -353,32 +187,33 @@ export async function saveUserProfile(profile: DbUserProfile): Promise<DbUserPro
     timezone:
       profile.timezone?.trim().slice(0, 80) || Intl.DateTimeFormat().resolvedOptions().timeZone
   }
-  await getPool().query(
-    `INSERT INTO user_profiles (
-       user_id, username, roles, company, industry, experience, goals, preferred_style, timezone, updated_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())
-     ON CONFLICT (user_id) DO UPDATE SET
-       username = EXCLUDED.username,
-       roles = EXCLUDED.roles,
-       company = EXCLUDED.company,
-       industry = EXCLUDED.industry,
-       experience = EXCLUDED.experience,
-       goals = EXCLUDED.goals,
-       preferred_style = EXCLUDED.preferred_style,
-       timezone = EXCLUDED.timezone,
-       updated_at = now()`,
-    [
-      uid,
-      normalized.username,
-      normalized.roles,
-      normalized.company,
-      normalized.industry,
-      normalized.experience,
-      normalized.goals,
-      normalized.preferredStyle,
-      normalized.timezone
-    ]
-  )
+  if (localAccounts()) {
+    writeLocalProfile({
+      username: normalized.username,
+      roles: normalized.roles,
+      company: normalized.company || undefined,
+      industry: normalized.industry || undefined,
+      experience: normalized.experience || undefined,
+      goals: normalized.goals || undefined,
+      preferredStyle: normalized.preferredStyle || undefined,
+      timezone: normalized.timezone || undefined
+    })
+  } else {
+    must(
+      await db().from('user_profiles').upsert({
+        user_id: uid,
+        username: normalized.username,
+        roles: normalized.roles,
+        company: normalized.company,
+        industry: normalized.industry,
+        experience: normalized.experience,
+        goals: normalized.goals,
+        preferred_style: normalized.preferredStyle,
+        timezone: normalized.timezone,
+        updated_at: new Date().toISOString()
+      })
+    )
+  }
   updateSettings({
     userProfileContext: formatProfileContext({
       username: normalized.username,
@@ -391,42 +226,31 @@ export async function saveUserProfile(profile: DbUserProfile): Promise<DbUserPro
       timezone: normalized.timezone || undefined
     })
   })
-  return (await getUserProfile(uid))!
+  return (await getUserProfile())!
 }
 
 export async function syncTokensSaved(localTokensSaved: number): Promise<number> {
-  const uid = requireActiveUserId()
-  await migrateUsers()
+  requireActiveUserId()
   const local = Math.max(0, Math.floor(localTokensSaved || 0))
-  const result = await getPool().query<{ tokens_saved: number }>(
-    `UPDATE users
-        SET tokens_saved = GREATEST(tokens_saved, $2),
-            tokens_saved_updated_at = now(),
-            updated_at = now()
-      WHERE id = $1
-      RETURNING tokens_saved`,
-    [uid, local]
-  )
-  return Number(result.rows[0]?.tokens_saved ?? local)
+  if (localAccounts()) return local
+  const total = must<number | string>(await db().rpc('sync_tokens_saved', { p_tokens: local }))
+  return Number(total ?? local)
 }
 
-export async function getUserPlan(userId = requireActiveUserId()): Promise<DbUserPlan | null> {
-  await migrateUsers()
-  const result = await getPool().query<{
-    plan_id: 'free' | 'pro'
-    plan_name: string
-    price_usd: string
-    openrouter_budget_usd: string
-    status: 'active'
-    selected_at: Date | null
-    period_key: string
-    openrouter_spend_usd: string
-    prompt_tokens: string
-    completion_tokens: string
-    ask_count: number
-  }>(`SELECT * FROM user_plans WHERE user_id = $1`, [userId])
-  const row = result.rows[0]
-  if (!row) return null
+type PlanRow = {
+  plan_id: 'free' | 'pro'
+  plan_name: string
+  price_usd: number | string
+  openrouter_budget_usd: number | string
+  selected_at: string | null
+  period_key: string
+  openrouter_spend_usd: number | string
+  prompt_tokens: number | string
+  completion_tokens: number | string
+  ask_count: number
+}
+
+function mapPlan(row: PlanRow): DbUserPlan {
   const periodKey = currentPeriodKey()
   const usage =
     row.period_key === periodKey
@@ -444,65 +268,51 @@ export async function getUserPlan(userId = requireActiveUserId()): Promise<DbUse
     priceUsd: Number(row.price_usd) || 0,
     openRouterBudgetUsd: Number(row.openrouter_budget_usd) || 9,
     status: 'active',
-    selectedAt: row.selected_at?.toISOString(),
+    selectedAt: row.selected_at || undefined,
     usage
   }
 }
 
-export async function saveUserPlan(planId: 'free' | 'pro'): Promise<DbUserPlan> {
-  const uid = requireActiveUserId()
-  await migrateUsers()
-  const definition = planDefinition(planId)
-  const existing = await getUserPlan(uid)
-  const usage = existing?.usage.periodKey === currentPeriodKey() ? existing.usage : emptyUsage()
-  const selectedAt = new Date().toISOString()
-  await getPool().query(
-    `INSERT INTO user_plans (
-       user_id, plan_id, plan_name, price_usd, openrouter_budget_usd, status,
-       selected_at, period_key, openrouter_spend_usd, prompt_tokens, completion_tokens, ask_count, updated_at
-     ) VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,$9,$10,$11, now())
-     ON CONFLICT (user_id) DO UPDATE SET
-       plan_id = EXCLUDED.plan_id,
-       plan_name = EXCLUDED.plan_name,
-       price_usd = EXCLUDED.price_usd,
-       openrouter_budget_usd = EXCLUDED.openrouter_budget_usd,
-       status = 'active',
-       selected_at = EXCLUDED.selected_at,
-       period_key = EXCLUDED.period_key,
-       openrouter_spend_usd = EXCLUDED.openrouter_spend_usd,
-       prompt_tokens = EXCLUDED.prompt_tokens,
-       completion_tokens = EXCLUDED.completion_tokens,
-       ask_count = EXCLUDED.ask_count,
-       updated_at = now()`,
-    [
-      uid,
-      definition.id,
-      definition.name,
-      definition.priceUsd,
-      definition.openRouterBudgetUsd,
-      selectedAt,
-      usage.periodKey,
-      usage.openRouterSpendUsd,
-      usage.promptTokens,
-      usage.completionTokens,
-      usage.askCount
-    ]
-  )
+function mirrorPlan(plan: DbUserPlan): void {
   mirrorLocalPlan({
-    planId: definition.id,
-    planName: definition.name,
-    priceUsd: definition.priceUsd,
-    openRouterBudgetUsd: definition.openRouterBudgetUsd,
+    planId: plan.planId,
+    planName: plan.planName,
+    priceUsd: plan.priceUsd,
+    openRouterBudgetUsd: plan.openRouterBudgetUsd,
     status: 'active',
-    openRouterSpendUsd: usage.openRouterSpendUsd,
-    promptTokens: usage.promptTokens,
-    completionTokens: usage.completionTokens,
-    askCount: usage.askCount,
-    periodKey: usage.periodKey
+    openRouterSpendUsd: plan.usage.openRouterSpendUsd,
+    promptTokens: plan.usage.promptTokens,
+    completionTokens: plan.usage.completionTokens,
+    askCount: plan.usage.askCount,
+    periodKey: plan.usage.periodKey
   })
-  return (await getUserPlan(uid))!
 }
 
+export async function getUserPlan(): Promise<DbUserPlan | null> {
+  requireActiveUserId()
+  if (localAccounts()) return fromLocalPlan(getSettings().plan ?? localPlan())
+  const row = must<PlanRow | null>(await db().from('user_plans').select('*').maybeSingle())
+  return row ? mapPlan(row) : null
+}
+
+/** The server sets the plan's price and budget; Rowe only says which plan. */
+export async function saveUserPlan(planId: 'free' | 'pro'): Promise<DbUserPlan> {
+  requireActiveUserId()
+  if (localAccounts()) {
+    const plan = getSettings().plan ?? localPlan()
+    mirrorLocalPlan(plan)
+    return fromLocalPlan(plan)
+  }
+  const row = must<PlanRow>(await db().rpc('select_plan', { p_plan_id: planId }))
+  const plan = mapPlan(row)
+  mirrorPlan(plan)
+  return plan
+}
+
+/**
+ * Adds one ask's usage to this month's totals on the server, then mirrors the
+ * server's totals into local settings so budget checks work offline.
+ */
 export async function syncUsageFromLocal(entry: {
   openRouterSpendUsd?: number
   promptTokens?: number
@@ -510,126 +320,47 @@ export async function syncUsageFromLocal(entry: {
   askCount?: number
   source?: string
 }): Promise<DbUserPlan | null> {
-  const uid = getActiveUserId()
-  if (!uid) return null
-  await migrateUsers()
-  const plan = await getUserPlan(uid)
-  if (!plan) return null
-
-  // Prefer absolute totals already recorded in local settings by main ask path.
-  const { getSettings } = await import('./settings')
-  const local = getSettings().plan
-  const periodKey = currentPeriodKey()
-  const usage =
-    local && local.periodKey === periodKey
-      ? {
-          periodKey,
-          openRouterSpendUsd: local.openRouterSpendUsd,
-          promptTokens: local.promptTokens,
-          completionTokens: local.completionTokens,
-          askCount: local.askCount
-        }
-      : {
-          ...plan.usage,
-          periodKey,
-          openRouterSpendUsd:
-            (plan.usage.periodKey === periodKey ? plan.usage.openRouterSpendUsd : 0) +
-            Math.max(0, entry.openRouterSpendUsd ?? 0),
-          promptTokens:
-            (plan.usage.periodKey === periodKey ? plan.usage.promptTokens : 0) +
-            Math.max(0, Math.floor(entry.promptTokens ?? 0)),
-          completionTokens:
-            (plan.usage.periodKey === periodKey ? plan.usage.completionTokens : 0) +
-            Math.max(0, Math.floor(entry.completionTokens ?? 0)),
-          askCount:
-            (plan.usage.periodKey === periodKey ? plan.usage.askCount : 0) +
-            Math.max(0, Math.floor(entry.askCount ?? 0))
-        }
-
-  await getPool().query(
-    `UPDATE user_plans SET
-       period_key = $2,
-       openrouter_spend_usd = $3,
-       prompt_tokens = $4,
-       completion_tokens = $5,
-       ask_count = $6,
-       updated_at = now()
-     WHERE user_id = $1`,
-    [
-      uid,
-      usage.periodKey,
-      usage.openRouterSpendUsd,
-      usage.promptTokens,
-      usage.completionTokens,
-      usage.askCount
-    ]
+  if (!getActiveUserId()) return null
+  // Self-hosted: local settings already count usage, and there is no shared budget.
+  if (localAccounts()) return fromLocalPlan(getSettings().plan ?? localPlan())
+  const row = must<PlanRow | null>(
+    await db().rpc('record_usage', {
+      p_source: (entry.source ?? 'app').slice(0, 40),
+      p_spend_usd: Math.max(0, entry.openRouterSpendUsd ?? 0),
+      p_prompt_tokens: Math.max(0, Math.floor(entry.promptTokens ?? 0)),
+      p_completion_tokens: Math.max(0, Math.floor(entry.completionTokens ?? 0)),
+      p_ask_count: Math.max(0, Math.floor(entry.askCount ?? 0))
+    })
   )
-
-  const spend = Math.max(0, entry.openRouterSpendUsd ?? 0)
-  const promptTokens = Math.max(0, Math.floor(entry.promptTokens ?? 0))
-  const completionTokens = Math.max(0, Math.floor(entry.completionTokens ?? 0))
-  const askCount = Math.max(0, Math.floor(entry.askCount ?? 0))
-  if (spend || promptTokens || completionTokens || askCount) {
-    await getPool().query(
-      `INSERT INTO usage_logs (
-         id, user_id, source, period_key, openrouter_spend_usd, prompt_tokens, completion_tokens, ask_count,
-         total_openrouter_spend_usd, total_prompt_tokens, total_completion_tokens, total_ask_count
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-      [
-        randomUUID(),
-        uid,
-        entry.source ?? 'app',
-        usage.periodKey,
-        spend,
-        promptTokens,
-        completionTokens,
-        askCount,
-        usage.openRouterSpendUsd,
-        usage.promptTokens,
-        usage.completionTokens,
-        usage.askCount
-      ]
-    )
-  }
-
-  mirrorLocalPlan({
-    planId: plan.planId,
-    planName: plan.planName,
-    priceUsd: plan.priceUsd,
-    openRouterBudgetUsd: plan.openRouterBudgetUsd,
-    status: 'active',
-    openRouterSpendUsd: usage.openRouterSpendUsd,
-    promptTokens: usage.promptTokens,
-    completionTokens: usage.completionTokens,
-    askCount: usage.askCount,
-    periodKey: usage.periodKey
-  })
-
-  return { ...plan, usage }
+  if (!row || !row.plan_id) return null
+  const plan = mapPlan(row)
+  mirrorPlan(plan)
+  return plan
 }
 
 export async function listUsageLogs(limitCount = 20): Promise<DbUsageLog[]> {
-  const uid = requireActiveUserId()
-  await migrateUsers()
-  const result = await getPool().query<{
-    id: string
-    at: Date
-    source: string
-    openrouter_spend_usd: string
-    prompt_tokens: number
-    completion_tokens: number
-    ask_count: number
-  }>(
-    `SELECT id, at, source, openrouter_spend_usd, prompt_tokens, completion_tokens, ask_count
-       FROM usage_logs
-      WHERE user_id = $1
-      ORDER BY at DESC
-      LIMIT $2`,
-    [uid, Math.min(100, Math.max(1, limitCount))]
+  requireActiveUserId()
+  if (localAccounts()) return []
+  const rows = must<
+    Array<{
+      id: string
+      at: string
+      source: string
+      openrouter_spend_usd: number | string
+      prompt_tokens: number
+      completion_tokens: number
+      ask_count: number
+    }>
+  >(
+    await db()
+      .from('usage_logs')
+      .select('id, at, source, openrouter_spend_usd, prompt_tokens, completion_tokens, ask_count')
+      .order('at', { ascending: false })
+      .limit(Math.min(100, Math.max(1, limitCount)))
   )
-  return result.rows.map((row) => ({
+  return rows.map((row) => ({
     id: row.id,
-    at: row.at.toISOString(),
+    at: row.at,
     source: row.source,
     openRouterSpendUsd: Number(row.openrouter_spend_usd) || 0,
     promptTokens: row.prompt_tokens,
@@ -642,23 +373,22 @@ export async function trackEvent(
   name: string,
   payload?: Record<string, string | boolean>
 ): Promise<void> {
-  const uid = requireActiveUserId()
-  await migrateUsers()
-  await getPool().query(
-    `INSERT INTO user_events (id, user_id, name, payload) VALUES ($1, $2, $3, $4::jsonb)`,
-    [randomUUID(), uid, name, JSON.stringify(payload ?? {})]
+  requireActiveUserId()
+  if (localAccounts()) return
+  must(
+    await db()
+      .from('user_events')
+      .insert({ name: name.slice(0, 80), payload: payload ?? {} })
   )
 }
 
 export async function readPresenceStats(): Promise<PresenceStats> {
-  await migrateUsers()
-  await refreshPresenceStats()
-  const result = await getPool().query<{
-    active_last_5m: number
-    active_last_24h: number
-    users: number
-  }>(`SELECT active_last_5m, active_last_24h, users FROM presence_stats WHERE id = 'global'`)
-  const row = result.rows[0]
+  requireActiveUserId()
+  if (localAccounts()) return { activeLast5m: 1, activeLast24h: 1, users: 1 }
+  const rows = must<Array<{ active_last_5m: number; active_last_24h: number; users: number }>>(
+    await db().rpc('presence_stats')
+  )
+  const row = rows?.[0]
   return {
     activeLast5m: row?.active_last_5m ?? 0,
     activeLast24h: row?.active_last_24h ?? 0,
@@ -666,32 +396,8 @@ export async function readPresenceStats(): Promise<PresenceStats> {
   }
 }
 
-async function refreshPresenceStats(): Promise<void> {
-  const db = getPool()
-  await db.query(`
-    UPDATE presence_stats SET
-      active_last_5m = (SELECT COUNT(*) FROM users WHERE last_active_at >= now() - interval '5 minutes'),
-      active_last_24h = (SELECT COUNT(*) FROM users WHERE last_active_at >= now() - interval '24 hours'),
-      users = (SELECT COUNT(*) FROM users),
-      updated_at = now()
-    WHERE id = 'global'
-  `)
-}
-
 function mirrorLocalPlan(plan: LocalPlan): void {
   updateSettings({ plan })
-}
-
-function planDefinition(planId: 'free' | 'pro'): {
-  id: 'free' | 'pro'
-  name: string
-  priceUsd: number
-  openRouterBudgetUsd: number
-} {
-  if (planId === 'pro') {
-    return { id: 'pro', name: 'Pro', priceUsd: 10, openRouterBudgetUsd: 9 }
-  }
-  return { id: 'free', name: 'Free', priceUsd: 0, openRouterBudgetUsd: 9 }
 }
 
 function currentPeriodKey(date = new Date()): string {
@@ -723,30 +429,64 @@ function formatProfileContext(profile: DbUserProfile): string {
     .join('\n')
 }
 
-function mapUser(row: {
-  id: string
-  email: string | null
-  name: string | null
-  photo: string | null
-  first_seen_at: Date
-  last_active_at: Date
-  session_count: number
-  github_login: string | null
-  cursor_connected: boolean
-  platform: string | null
-  tokens_saved: number
-}): DbUser {
+// ---------------------------------------------------------------------------
+// Self-hosted mode (Postgres or SQLite): one local person, no shared budget.
+// ---------------------------------------------------------------------------
+
+/** You pay your own AI provider directly, so the self-hosted plan has no cap. */
+const SELF_HOSTED_BUDGET_USD = 1_000_000
+
+function localPlan(): LocalPlan {
   return {
-    id: row.id,
-    email: row.email || undefined,
-    name: row.name || undefined,
-    photo: row.photo || undefined,
-    firstSeenAt: row.first_seen_at.toISOString(),
-    lastActiveAt: row.last_active_at.toISOString(),
-    sessionCount: row.session_count,
-    githubLogin: row.github_login || undefined,
-    cursorConnected: row.cursor_connected,
-    platform: row.platform || undefined,
-    tokensSaved: row.tokens_saved
+    planId: 'free',
+    planName: 'Self-hosted',
+    priceUsd: 0,
+    openRouterBudgetUsd: SELF_HOSTED_BUDGET_USD,
+    status: 'active',
+    openRouterSpendUsd: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    askCount: 0,
+    periodKey: currentPeriodKey()
   }
+}
+
+function fromLocalPlan(plan: LocalPlan): DbUserPlan {
+  const periodKey = currentPeriodKey()
+  return {
+    planId: plan.planId,
+    planName: plan.planName,
+    priceUsd: plan.priceUsd,
+    openRouterBudgetUsd: plan.openRouterBudgetUsd,
+    status: 'active',
+    usage:
+      plan.periodKey === periodKey
+        ? {
+            periodKey,
+            openRouterSpendUsd: plan.openRouterSpendUsd,
+            promptTokens: plan.promptTokens,
+            completionTokens: plan.completionTokens,
+            askCount: plan.askCount
+          }
+        : emptyUsage(periodKey)
+  }
+}
+
+function localProfilePath(): string {
+  return join(app.getPath('userData'), 'local-profile.json')
+}
+
+function readLocalProfile(): DbUserProfile | null {
+  const path = localProfilePath()
+  if (!existsSync(path)) return null
+  try {
+    const data = JSON.parse(readFileSync(path, 'utf8')) as DbUserProfile
+    return typeof data.username === 'string' && Array.isArray(data.roles) ? data : null
+  } catch {
+    return null
+  }
+}
+
+function writeLocalProfile(profile: DbUserProfile): void {
+  writeFileSync(localProfilePath(), JSON.stringify(profile, null, 2), { mode: 0o600 })
 }

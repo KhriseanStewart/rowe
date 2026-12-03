@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import ChatMarkdown from './components/ChatMarkdown'
 import VoiceOrb from './components/VoiceOrb'
 import { getUserPlan, planAllowsAsk, syncUsageAfterAsk } from './auth/plan'
-import { useFirebaseUser } from './auth/useFirebaseUser'
+import { useRoweUser } from './auth/useRoweUser'
 import AgentTrail from './components/AgentTrail'
 import EditProposals, { type ChatFileEdit } from './components/EditProposals'
 import { parseRoweEditsFromText } from './lib/parseRoweEdits'
@@ -155,7 +155,7 @@ function parseSlash(raw: string): {
 }
 
 export default function TrayApp(): React.JSX.Element {
-  const { user: firebaseUser } = useFirebaseUser()
+  const { user: roweUser } = useRoweUser()
   const [value, setValue] = useState('')
   const [messages, setMessages] = useState<Message[]>([])
   const [busy, setBusy] = useState(false)
@@ -301,8 +301,8 @@ export default function TrayApp(): React.JSX.Element {
   const askRowe = async (text: string, active: Engine): Promise<void> => {
     if (!text || busyRef.current) return
 
-    if (firebaseUser) {
-      const plan = await getUserPlan(firebaseUser).catch(() => null)
+    if (roweUser) {
+      const plan = await getUserPlan(roweUser).catch(() => null)
       const allowed = planAllowsAsk(plan)
       if (!allowed.ok) {
         setMessages((current) => [
@@ -393,16 +393,16 @@ export default function TrayApp(): React.JSX.Element {
             current.map((item) => (item.id === assistantId ? { ...item, edits } : item))
           )
         }
-        if (firebaseUser && result.usage) {
-          await syncUsageAfterAsk(firebaseUser, {
+        if (roweUser && result.usage) {
+          await syncUsageAfterAsk(roweUser, {
             openRouterSpendUsd: result.usage.costUsd,
             promptTokens: result.usage.promptTokens,
             completionTokens: result.usage.completionTokens,
             askCount: 1,
             source: 'tray-system'
           }).catch(() => undefined)
-        } else if (firebaseUser) {
-          await syncUsageAfterAsk(firebaseUser, {
+        } else if (roweUser) {
+          await syncUsageAfterAsk(roweUser, {
             askCount: 1,
             source: 'tray-system'
           }).catch(() => undefined)
@@ -410,8 +410,8 @@ export default function TrayApp(): React.JSX.Element {
       } else {
         const reply = await window.api.sendCursorPrompt(text)
         finalize(reply)
-        if (firebaseUser) {
-          await syncUsageAfterAsk(firebaseUser, {
+        if (roweUser) {
+          await syncUsageAfterAsk(roweUser, {
             askCount: 1,
             source: 'tray-cursor'
           }).catch(() => undefined)

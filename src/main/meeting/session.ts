@@ -124,7 +124,7 @@ export async function resolveSelfDisplayName(): Promise<string> {
   try {
     const uid = getActiveUserId()
     if (uid) {
-      const profile = await getUserProfile(uid)
+      const profile = await getUserProfile()
       const username = profile?.username?.trim()
       if (username) {
         return username

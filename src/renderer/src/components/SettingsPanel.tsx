@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { User } from 'firebase/auth'
+import type { RoweUser as User } from '../auth/useRoweUser'
 import RoweMark from './RoweMark'
 import {
   formatUsd,
@@ -13,6 +13,8 @@ import {
   type UsageLogEntry
 } from '../auth/plan'
 
+type MoppooStatus = Awaited<ReturnType<typeof window.api.getMoppooStatus>>
+
 type SettingsPanelProps = {
   user: User | null
   onClose: () => void
@@ -24,6 +26,7 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(() => Boolean(user))
+  const [moppoo, setMoppoo] = useState<MoppooStatus | null>(null)
 
   // When the signed-in user changes, drop the previous user's data and mark loading
   // (adjusted during render; the effect below only does the async fetch).
@@ -32,6 +35,7 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
     setLoadedUser(user)
     setPlan(null)
     setLogs([])
+    setMoppoo(null)
     setLoading(Boolean(user))
   }
 
@@ -53,6 +57,12 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
+    void window.api
+      .getMoppooStatus()
+      .then((next) => {
+        if (!cancelled) setMoppoo(next)
+      })
+      .catch(() => undefined)
     return () => {
       cancelled = true
     }
@@ -204,6 +214,28 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
                     </li>
                   ))}
                 </ul>
+              )}
+            </section>
+
+            <section className="ui-section">
+              <p className="ui-section-title">Moppoo workflows</p>
+              {!moppoo ? (
+                <p className="ui-copy">Checking Moppoo…</p>
+              ) : !moppoo.configured ? (
+                <p className="ui-copy">
+                  Moppoo isn’t set up. Add <code>MOPPOO_URL</code> to <code>.env</code> to build and
+                  run workflows from Rowe.
+                </p>
+              ) : moppoo.connected ? (
+                <p className="ui-copy">
+                  Connected as you.{' '}
+                  {moppoo.workspaces?.length
+                    ? `Workspaces: ${moppoo.workspaces.map((item) => item.name).join(', ')}.`
+                    : 'Create a workspace in Moppoo to start building workflows.'}{' '}
+                  Ask Rowe to build, test, or run a workflow.
+                </p>
+              ) : (
+                <p className="ui-copy">Moppoo couldn’t be reached: {moppoo.error}</p>
               )}
             </section>
 

@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react'
 import AuthScreens from './auth/AuthScreens'
 import { signOutRowe } from './auth/authActions'
 import { readPresenceStats, type PresenceStats } from './auth/presence'
-import { useFirebaseUser } from './auth/useFirebaseUser'
+import { useRoweUser } from './auth/useRoweUser'
 import { syncTokensSaved } from './auth/profile'
 import ChatMarkdown from './components/ChatMarkdown'
 import ChatSources from './components/ChatSources'
@@ -61,7 +61,7 @@ type Thread = {
 type AssistantMode = 'cursor' | 'system'
 
 export default function App(): React.JSX.Element {
-  const { user: firebaseUser } = useFirebaseUser()
+  const { user: roweUser } = useRoweUser()
   const [auth, setAuth] = useState<AuthStatus | null>(null)
   const [cloudTokensSaved, setCloudTokensSaved] = useState(0)
   const [showSettings, setShowSettings] = useState(false)
@@ -182,12 +182,12 @@ export default function App(): React.JSX.Element {
   }, [busy])
 
   useEffect(() => {
-    if (!firebaseUser) {
+    if (!roweUser) {
       setUserPlan(null)
       return
     }
     let cancelled = false
-    void getUserPlan(firebaseUser)
+    void getUserPlan(roweUser)
       .then((next) => {
         if (!cancelled) setUserPlan(next)
       })
@@ -197,10 +197,10 @@ export default function App(): React.JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [firebaseUser, showSettings])
+  }, [roweUser, showSettings])
 
   useEffect(() => {
-    if (!firebaseUser) {
+    if (!roweUser) {
       return
     }
     let cancelled = false
@@ -224,7 +224,7 @@ export default function App(): React.JSX.Element {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [firebaseUser])
+  }, [roweUser])
 
   useEffect(() => {
     let cancelled = false
@@ -233,8 +233,8 @@ export default function App(): React.JSX.Element {
         const next = await window.api.getSnipGain()
         if (cancelled) return
         setGain(next)
-        if (firebaseUser && next.ready) {
-          const synced = await syncTokensSaved(firebaseUser, next.tokensSaved).catch(
+        if (roweUser && next.ready) {
+          const synced = await syncTokensSaved(roweUser, next.tokensSaved).catch(
             () => next.tokensSaved
           )
           if (!cancelled) setCloudTokensSaved(synced)
@@ -256,7 +256,7 @@ export default function App(): React.JSX.Element {
       window.clearInterval(timer)
       window.clearTimeout(start)
     }
-  }, [firebaseUser])
+  }, [roweUser])
 
   useEffect(() => {
     return window.api.onCursorDelta((chunk) => {
@@ -272,8 +272,8 @@ export default function App(): React.JSX.Element {
     })
   }, [])
 
-  const connected = Boolean(firebaseUser && auth?.github && auth.cursor)
-  const displayedPresence = firebaseUser ? presence : null
+  const connected = Boolean(roweUser && auth?.github && auth.cursor)
+  const displayedPresence = roweUser ? presence : null
   const readyProjects = projects.filter((project) => project.status === 'ready')
   const selectedProjects = readyProjects.filter((project) => project.selected)
   const canAsk =
@@ -517,8 +517,8 @@ export default function App(): React.JSX.Element {
               : item
           )
         )
-        if (firebaseUser && result.usage) {
-          const next = await syncUsageAfterAsk(firebaseUser, {
+        if (roweUser && result.usage) {
+          const next = await syncUsageAfterAsk(roweUser, {
             openRouterSpendUsd: result.usage.costUsd,
             promptTokens: result.usage.promptTokens,
             completionTokens: result.usage.completionTokens,
@@ -526,8 +526,8 @@ export default function App(): React.JSX.Element {
             source: 'app-system'
           }).catch(() => null)
           if (next) setUserPlan(next)
-        } else if (firebaseUser) {
-          const next = await syncUsageAfterAsk(firebaseUser, {
+        } else if (roweUser) {
+          const next = await syncUsageAfterAsk(roweUser, {
             askCount: 1,
             source: 'app-system'
           }).catch(() => null)
@@ -535,8 +535,8 @@ export default function App(): React.JSX.Element {
         }
       } else {
         await window.api.sendCursorPrompt(text, undefined, activeId)
-        if (firebaseUser) {
-          const next = await syncUsageAfterAsk(firebaseUser, {
+        if (roweUser) {
+          const next = await syncUsageAfterAsk(roweUser, {
             askCount: 1,
             source: 'app-cursor'
           }).catch(() => null)
@@ -718,7 +718,7 @@ export default function App(): React.JSX.Element {
               {displayedPresence.activeLast5m} active · {displayedPresence.users} signed up
             </p>
           ) : null}
-          {firebaseUser || auth?.github ? (
+          {roweUser || auth?.github ? (
             <div className="desktop-account mt-1 flex flex-col gap-3">
               <div className="flex items-center gap-3">
                 {auth?.github?.avatar ? (
@@ -730,16 +730,16 @@ export default function App(): React.JSX.Element {
                   />
                 ) : (
                   <span className="grid size-9 place-items-center rounded-full bg-agent-fill text-[13px] font-bold">
-                    {(auth?.github?.login ?? firebaseUser?.email ?? 'R').slice(0, 1).toUpperCase()}
+                    {(auth?.github?.login ?? roweUser?.email ?? 'R').slice(0, 1).toUpperCase()}
                   </span>
                 )}
                 <div className="min-w-0">
                   <p className="truncate text-[14px] font-semibold">
-                    {auth?.github?.login ?? firebaseUser?.email}
+                    {auth?.github?.login ?? roweUser?.email}
                   </p>
-                  {firebaseUser ? (
+                  {roweUser ? (
                     <p className="truncate text-[12px] text-agent-text-soft">
-                      {firebaseUser.email || 'Signed in'}
+                      {roweUser.email || 'Signed in'}
                     </p>
                   ) : null}
                 </div>
@@ -752,7 +752,7 @@ export default function App(): React.JSX.Element {
                 >
                   Settings
                 </button>
-                {firebaseUser ? (
+                {roweUser ? (
                   <button
                     type="button"
                     className="ui-link text-[13px]"
@@ -1073,11 +1073,11 @@ export default function App(): React.JSX.Element {
 
       {showSettings ? (
         <SettingsPanel
-          user={firebaseUser}
+          user={roweUser}
           onClose={() => {
             setShowSettings(false)
-            if (firebaseUser) {
-              void getUserPlan(firebaseUser)
+            if (roweUser) {
+              void getUserPlan(roweUser)
                 .then(setUserPlan)
                 .catch(() => undefined)
             }

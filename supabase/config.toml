@@ -1,0 +1,29 @@
+# Local Supabase stack for Rowe development (`supabase start`). The hosted
+# project is shared with Moppoo; see docs/supabase.md.
+project_id = "rowe"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public", "rowe"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:8792"
+additional_redirect_urls = ["http://127.0.0.1:8792/auth/callback"]
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+
+[auth.external.github]
+enabled = false
+client_id = "env(SUPABASE_AUTH_GITHUB_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_GITHUB_SECRET)"

@@ -1,11 +1,11 @@
-import { randomUUID } from 'crypto'
 import { rmSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
 import { inspectGithubRepo } from '../github'
 import { inspectLocalFolder, rememberFolderBookmark, withFolderAccess } from '../local-folder'
-import { ragOwnerId } from '../users'
-import { getPool, migrateRag } from './db'
+import { requireActiveUserId } from '../users'
+import { ragStore } from './db'
+import type { ProjectRow, ProjectUpdate } from './store/types'
 import { ragEvents } from './events'
 import { checkoutGithubRepo } from './github-source'
 import { indexDirectory } from './ingest'
@@ -23,33 +23,20 @@ export type StoredProject = {
   error?: string
 }
 
-type ProjectRow = {
-  id: string
-  name: string
-  source_type: 'github' | 'local' | 'yellow_pages'
-  source_ref: string
-  selected: boolean
-  status: string
-  files: number
-  chunks: number
-  created_at: Date
-  error: string | null
+async function updateProject(id: string, values: ProjectUpdate): Promise<void> {
+  await (await ragStore()).updateProject(id, values)
+}
+
+async function findOwnProject(sourceRef: string): Promise<ProjectRow | null> {
+  return (await ragStore()).findOwnProject(requireActiveUserId(), sourceRef)
 }
 
 export async function listProjects(): Promise<StoredProject[]> {
-  await migrateRag()
-  const owner = ragOwnerId()
-  const result = await getPool().query<ProjectRow>(
-    `SELECT id, name, source_type, source_ref, selected, status, files, chunks, created_at, error
-     FROM rag_projects
-     WHERE owner_id = $1 OR owner_id = 'public'
-     ORDER BY
-       CASE WHEN source_type = 'yellow_pages' THEN 0 ELSE 1 END,
-       created_at DESC`,
-    [owner]
-  )
-  // Yellow Pages is an internal retrieval source — never surface it in the library UI.
-  return result.rows.map(mapRow).filter((project) => project.source !== 'yellow_pages')
+  requireActiveUserId()
+  // RLS returns this person's projects plus public ones. Yellow Pages is an
+  // internal retrieval source, so it never shows in the library UI.
+  const rows = await (await ragStore()).listProjects()
+  return rows.map(mapRow)
 }
 
 export async function selectedReadyProjects(): Promise<StoredProject[]> {
@@ -62,7 +49,6 @@ export async function addLocalProject(input: {
   name?: string
   bookmark?: string
 }): Promise<StoredProject> {
-  await migrateRag()
   if (input.bookmark) {
     rememberFolderBookmark(input.path, input.bookmark)
   }
@@ -80,22 +66,12 @@ export async function ensureLocalProject(input: {
   path: string
   name?: string
 }): Promise<StoredProject> {
-  await migrateRag()
   const folder = inspectLocalFolder(input.path)
-  const existing = await getPool().query<ProjectRow>(
-    `SELECT id, name, source_type, source_ref, selected, status, files, chunks, created_at, error
-       FROM rag_projects
-      WHERE owner_id = $1 AND source_ref = $2
-      LIMIT 1`,
-    [ragOwnerId(), folder.path]
-  )
-  if (existing.rows[0]) {
-    const project = mapRow(existing.rows[0])
+  const existing = await findOwnProject(folder.path)
+  if (existing) {
+    const project = mapRow(existing)
     if (!project.selected) {
-      await getPool().query(
-        `UPDATE rag_projects SET selected = true, updated_at = now() WHERE id = $1`,
-        [project.id]
-      )
+      await updateProject(project.id, { selected: true })
       project.selected = true
     }
     if (project.status === 'ready') return project
@@ -111,22 +87,12 @@ export async function addGithubProject(input: {
   repo: string
   name?: string
 }): Promise<StoredProject> {
-  await migrateRag()
   const repo = await inspectGithubRepo(input.repo)
-  const existing = await getPool().query<ProjectRow>(
-    `SELECT id, name, source_type, source_ref, selected, status, files, chunks, created_at, error
-       FROM rag_projects
-      WHERE owner_id = $1 AND source_ref = $2
-      LIMIT 1`,
-    [ragOwnerId(), repo.fullName]
-  )
-  if (existing.rows[0]) {
-    const project = mapRow(existing.rows[0])
+  const existing = await findOwnProject(repo.fullName)
+  if (existing) {
+    const project = mapRow(existing)
     if (!project.selected) {
-      await getPool().query(
-        `UPDATE rag_projects SET selected = true, updated_at = now() WHERE id = $1`,
-        [project.id]
-      )
+      await updateProject(project.id, { selected: true })
       project.selected = true
     }
     if (project.status === 'ready') {
@@ -135,10 +101,10 @@ export async function addGithubProject(input: {
     try {
       const root = await checkoutGithubRepo(repo)
       const indexed = await indexProject(project.id, root)
-      await getPool().query(
-        `UPDATE rag_projects SET branch = COALESCE($2, branch), commit_sha = $3, updated_at = now() WHERE id = $1`,
-        [project.id, repo.defaultBranch || null, repo.commitSha || null]
-      )
+      await updateProject(project.id, {
+        ...(repo.defaultBranch ? { branch: repo.defaultBranch } : {}),
+        commit_sha: repo.commitSha || null
+      })
       return getProject(project.id).catch(() => indexed)
     } catch (caught) {
       return failProject(project.id, caught)
@@ -153,10 +119,10 @@ export async function addGithubProject(input: {
   try {
     const root = await checkoutGithubRepo(repo)
     const project = await indexProject(id, root)
-    await getPool().query(
-      `UPDATE rag_projects SET branch = COALESCE($2, branch), commit_sha = $3, updated_at = now() WHERE id = $1`,
-      [id, repo.defaultBranch || null, repo.commitSha || null]
-    )
+    await updateProject(id, {
+      ...(repo.defaultBranch ? { branch: repo.defaultBranch } : {}),
+      commit_sha: repo.commitSha || null
+    })
     return getProject(id).catch(() => project)
   } catch (caught) {
     return failProject(id, caught)
@@ -164,12 +130,11 @@ export async function addGithubProject(input: {
 }
 
 export async function removeProject(id: string): Promise<StoredProject[]> {
-  await migrateRag()
   const project = await getProject(id).catch(() => null)
   if (project?.source === 'yellow_pages') {
     throw new Error('That project cannot be removed.')
   }
-  await getPool().query('DELETE FROM rag_projects WHERE id = $1 AND owner_id <> $2', [id, 'public'])
+  await (await ragStore()).deleteOwnProject(requireActiveUserId(), id)
   if (project?.source === 'github') {
     const dest = join(
       app.getPath('userData'),
@@ -183,7 +148,6 @@ export async function removeProject(id: string): Promise<StoredProject[]> {
 }
 
 export async function refreshProject(id: string): Promise<StoredProject> {
-  await migrateRag()
   const project = await getProject(id)
   if (project.source === 'local') {
     inspectLocalFolder(project.location)
@@ -199,11 +163,7 @@ export async function refreshProject(id: string): Promise<StoredProject> {
 }
 
 export async function setProjectSelected(id: string, selected: boolean): Promise<StoredProject[]> {
-  await migrateRag()
-  await getPool().query(`UPDATE rag_projects SET selected = $2, updated_at = now() WHERE id = $1`, [
-    id,
-    selected
-  ])
+  await updateProject(id, { selected })
   return listProjects()
 }
 
@@ -212,24 +172,21 @@ async function insertProject(input: {
   source: 'github' | 'local' | 'yellow_pages'
   location: string
 }): Promise<string> {
-  const owner = ragOwnerId()
-  const existing = await getPool().query<{ id: string }>(
-    `SELECT id FROM rag_projects WHERE owner_id = $1 AND source_ref = $2`,
-    [owner, input.location]
-  )
-  if (existing.rows[0]) {
+  if (await findOwnProject(input.location)) {
     throw new Error(
       input.source === 'github'
         ? 'That GitHub project is already in your library.'
         : 'That folder is already in your library.'
     )
   }
-  const id = randomUUID()
-  await getPool().query(
-    `INSERT INTO rag_projects (id, owner_id, name, source_type, source_ref, selected, status, files, chunks)
-     VALUES ($1, $2, $3, $4, $5, true, 'indexing', 0, 0)`,
-    [id, owner, input.name, input.source, input.location]
-  )
+  const id = await (
+    await ragStore()
+  ).insertProject({
+    ownerId: requireActiveUserId(),
+    name: input.name,
+    source: input.source,
+    location: input.location
+  })
   ragEvents.progress({
     projectId: id,
     status: 'indexing',
@@ -241,10 +198,7 @@ async function insertProject(input: {
 }
 
 async function indexProject(id: string, root: string): Promise<StoredProject> {
-  await getPool().query(
-    `UPDATE rag_projects SET status = 'indexing', error = NULL, updated_at = now() WHERE id = $1`,
-    [id]
-  )
+  await updateProject(id, { status: 'indexing', error: null })
   ragEvents.progress({
     projectId: id,
     status: 'indexing',
@@ -254,12 +208,12 @@ async function indexProject(id: string, root: string): Promise<StoredProject> {
   })
   try {
     const result = await withFolderAccess(root, () => indexDirectory(id, root))
-    await getPool().query(
-      `UPDATE rag_projects
-          SET status = 'ready', files = $2, chunks = $3, error = NULL, updated_at = now()
-        WHERE id = $1`,
-      [id, result.files, result.chunks]
-    )
+    await updateProject(id, {
+      status: 'ready',
+      files: result.files,
+      chunks: result.chunks,
+      error: null
+    })
     ragEvents.progress({
       projectId: id,
       status: 'ready',
@@ -269,10 +223,7 @@ async function indexProject(id: string, root: string): Promise<StoredProject> {
     })
   } catch (caught) {
     const message = caught instanceof Error ? caught.message : 'Indexing failed'
-    await getPool().query(
-      `UPDATE rag_projects SET status = 'failed', error = $2, updated_at = now() WHERE id = $1`,
-      [id, message]
-    )
+    await updateProject(id, { status: 'failed', error: message })
     ragEvents.progress({
       projectId: id,
       status: 'failed',
@@ -287,10 +238,7 @@ async function indexProject(id: string, root: string): Promise<StoredProject> {
 
 async function failProject(id: string, caught: unknown): Promise<StoredProject> {
   const message = caught instanceof Error ? caught.message : 'Project setup failed'
-  await getPool().query(
-    `UPDATE rag_projects SET status = 'failed', error = $2, updated_at = now() WHERE id = $1`,
-    [id, message]
-  )
+  await updateProject(id, { status: 'failed', error: message })
   ragEvents.progress({
     projectId: id,
     status: 'failed',
@@ -303,15 +251,11 @@ async function failProject(id: string, caught: unknown): Promise<StoredProject> 
 }
 
 async function getProject(id: string): Promise<StoredProject> {
-  const result = await getPool().query<ProjectRow>(
-    `SELECT id, name, source_type, source_ref, selected, status, files, chunks, created_at, error
-     FROM rag_projects WHERE id = $1`,
-    [id]
-  )
-  if (!result.rows[0]) {
+  const row = await (await ragStore()).getProject(id)
+  if (!row) {
     throw new Error('Project was not found.')
   }
-  return mapRow(result.rows[0])
+  return mapRow(row)
 }
 
 function mapRow(row: ProjectRow): StoredProject {
@@ -324,7 +268,7 @@ function mapRow(row: ProjectRow): StoredProject {
     selected: row.selected,
     files: row.files,
     chunks: row.chunks,
-    addedAt: row.created_at.getTime(),
+    addedAt: new Date(row.created_at).getTime(),
     error: row.error || undefined
   }
 }

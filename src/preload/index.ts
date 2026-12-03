@@ -115,7 +115,25 @@ type AuthStatus = {
   cursor: boolean
   platform: NodeJS.Platform
   githubOAuth?: boolean
+  supabase?: boolean
+  moppoo?: boolean
   ragConfigured?: boolean
+}
+
+type RoweUser = {
+  id: string
+  email?: string
+  name?: string
+  avatar?: string
+  provider?: string
+}
+
+type MoppooStatus = {
+  configured: boolean
+  url?: string
+  connected: boolean
+  workspaces?: Array<{ id: string; name: string; role: string }>
+  error?: string
 }
 
 type ReferenceProject = {
@@ -309,7 +327,20 @@ const api = {
   }): Promise<unknown> => ipcRenderer.invoke('plan:record-usage', delta),
   connectGithub: (token: string): Promise<AuthStatus> =>
     ipcRenderer.invoke('auth:connect-github', token),
-  connectGithubOAuth: (): Promise<string> => ipcRenderer.invoke('auth:github-oauth'),
+  connectGithubOAuth: (): Promise<AuthStatus> => ipcRenderer.invoke('auth:github-oauth'),
+  getAuthUser: (): Promise<RoweUser | null> => ipcRenderer.invoke('auth:user'),
+  signIn: (input: { email: string; password: string }): Promise<RoweUser> =>
+    ipcRenderer.invoke('auth:sign-in', input),
+  signUp: (input: { email: string; password: string }): Promise<RoweUser | null> =>
+    ipcRenderer.invoke('auth:sign-up', input),
+  resetPassword: (email: string): Promise<void> => ipcRenderer.invoke('auth:reset-password', email),
+  signOut: (): Promise<void> => ipcRenderer.invoke('auth:sign-out'),
+  onAuthUser: (listener: (user: RoweUser | null) => void): (() => void) => {
+    const handler = (_event: unknown, user: RoweUser | null): void => listener(user)
+    ipcRenderer.on('auth:user', handler)
+    return () => ipcRenderer.removeListener('auth:user', handler)
+  },
+  getMoppooStatus: (): Promise<MoppooStatus> => ipcRenderer.invoke('moppoo:status'),
   connectCursorKey: (apiKey: string): Promise<AuthStatus> =>
     ipcRenderer.invoke('auth:connect-cursor', apiKey),
   openGithubToken: (): Promise<void> => ipcRenderer.invoke('auth:open-github-token'),
@@ -439,13 +470,7 @@ const api = {
     ipcRenderer.invoke('history:get', id),
   createHistory: (): Promise<HistoryThread> => ipcRenderer.invoke('history:create'),
   deleteHistory: (id: string): Promise<HistoryThread[]> => ipcRenderer.invoke('history:delete', id),
-  setUserSession: (input: {
-    uid: string
-    email?: string | null
-    name?: string | null
-    photo?: string | null
-  }): Promise<unknown> => ipcRenderer.invoke('users:set-session', input),
-  clearUserSession: (): Promise<void> => ipcRenderer.invoke('users:clear-session'),
+  setUserSession: (): Promise<unknown> => ipcRenderer.invoke('users:set-session'),
   trackUserPresence: (extras?: {
     github?: string
     cursor?: boolean

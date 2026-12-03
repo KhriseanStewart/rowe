@@ -26,6 +26,7 @@ import {
   withFolderAccess
 } from './local-folder'
 import { resolveEditPath, applySnippetReplacement } from './file-edits'
+import { callMoppooTool, MOPPOO_ACTING_TOOLS } from './moppoo'
 
 export type FsToolName =
   | 'list_dir'
@@ -36,6 +37,7 @@ export type FsToolName =
   | 'path_exists'
   | 'run_shell'
   | 'patch_file'
+  | 'moppoo'
 
 export type FsToolCall = {
   name: FsToolName
@@ -212,7 +214,8 @@ function isToolName(name: string): name is FsToolName {
     'delete_path',
     'path_exists',
     'run_shell',
-    'patch_file'
+    'patch_file',
+    'moppoo'
   ].includes(name)
 }
 
@@ -255,6 +258,8 @@ export async function executeFsTool(
           String(call.args.new ?? call.args.newText ?? ''),
           opts
         )
+      case 'moppoo':
+        return await moppooTool(call.args, opts)
       default:
         return { name: call.name, ok: false, summary: `Unknown tool: ${call.name}` }
     }
@@ -264,6 +269,37 @@ export async function executeFsTool(
       ok: false,
       summary: error instanceof Error ? error.message : 'Tool failed'
     }
+  }
+}
+
+/** Calls a Moppoo MCP tool as the signed-in person. Acting tools need approval first. */
+async function moppooTool(
+  args: Record<string, unknown>,
+  opts?: { sender?: Electron.WebContents }
+): Promise<FsToolResult> {
+  const tool = String(args.tool ?? '').trim()
+  const toolArgs =
+    args.arguments && typeof args.arguments === 'object' && !Array.isArray(args.arguments)
+      ? (args.arguments as Record<string, unknown>)
+      : {}
+  if (!tool) return { name: 'moppoo', ok: false, summary: 'moppoo needs a tool name' }
+  if (MOPPOO_ACTING_TOOLS.has(tool)) {
+    const allowed = await confirmAiAction(
+      'moppoo_action',
+      `${tool}\n${JSON.stringify(toolArgs, null, 2)}`,
+      opts?.sender
+    )
+    if (!allowed) {
+      return { name: 'moppoo', ok: false, summary: `You declined Moppoo ${tool}.` }
+    }
+  }
+  const result = await callMoppooTool(tool, toolArgs)
+  const firstLine = result.text.split('\n')[0]?.slice(0, 160) || ''
+  return {
+    name: 'moppoo',
+    ok: result.ok,
+    summary: result.ok ? `Moppoo ${tool} done` : `Moppoo ${tool}: ${firstLine}`,
+    data: result.data ?? result.text.slice(0, 20_000)
   }
 }
 
@@ -374,7 +410,7 @@ async function readFileTool(
   }
 }
 
-type ApprovalKind = 'run_shell' | 'delete_path' | 'overwrite_file'
+type ApprovalKind = 'run_shell' | 'delete_path' | 'overwrite_file' | 'moppoo_action'
 
 /** Kinds the user ticked "don't ask again" for. Resets when Rowe restarts. */
 const sessionApproved = new Set<ApprovalKind>()
@@ -394,6 +430,11 @@ const APPROVAL_COPY: Record<ApprovalKind, { title: string; message: string; allo
     title: 'Allow Rowe to overwrite a file?',
     message: 'Rowe AI wants to replace the entire contents of this existing file',
     allow: 'Overwrite'
+  },
+  moppoo_action: {
+    title: 'Allow Rowe to act in Moppoo?',
+    message: 'Rowe AI wants to change or run a Moppoo workflow as you',
+    allow: 'Allow'
   }
 }
 
@@ -445,7 +486,8 @@ function deniedResult(name: FsToolName, what: string, path?: string): FsToolResu
 
 /** Environment for AI-run shell commands, with Rowe's own secrets stripped out. */
 const SECRET_ENV_KEY = /(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|DATABASE_URL)/i
-const SECRET_ENV_PREFIX = /^(OPENROUTER_|RAG_|GITHUB_|CURSOR_|VITE_FIREBASE_)/i
+const SECRET_ENV_PREFIX =
+  /^(OPENROUTER_|RAG_|GITHUB_|CURSOR_|SUPABASE_|MAIN_VITE_SUPABASE_|ANTHROPIC_|OPENAI_|AI_|ROWE_DATABASE|MOPPOO_)/i
 
 function sanitizedShellEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}

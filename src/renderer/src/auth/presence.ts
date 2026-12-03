@@ -1,31 +1,15 @@
-import { logEvent } from 'firebase/analytics'
-import type { User } from 'firebase/auth'
-import { getFirebaseAnalytics } from '../lib/firebase'
+import type { RoweUser as User } from './useRoweUser'
 
 export async function trackPresence(
-  user: User,
+  _user: User,
   extras?: { github?: string; cursor?: boolean; platform?: string }
 ): Promise<void> {
-  await window.api.setUserSession({
-    uid: user.uid,
-    email: user.email,
-    name: user.displayName,
-    photo: user.photoURL
-  })
   await window.api.trackUserPresence(extras)
 }
 
+/** The main process records each sign-in itself; this logs how the person signed in. */
 export async function trackSignIn(user: User): Promise<void> {
-  await window.api.setUserSession({
-    uid: user.uid,
-    email: user.email,
-    name: user.displayName,
-    photo: user.photoURL
-  })
-  const analytics = await getFirebaseAnalytics()
-  if (analytics) {
-    logEvent(analytics, 'login', { method: user.providerData[0]?.providerId ?? 'password' })
-  }
+  await window.api.trackUserEvent('login', { method: user.provider ?? 'email' })
 }
 
 export type PresenceStats = {

@@ -17,7 +17,11 @@ const FALLBACK_MODELS = [
 
 export function embeddingModel(): EmbeddingModel {
   return {
-    id: env('RAG_EMBEDDING_MODEL') || env('OPENROUTER_EMBEDDING_MODEL') || DEFAULT_MODEL,
+    id:
+      env('RAG_EMBEDDING_MODEL') ||
+      env('OPENROUTER_EMBEDDING_MODEL') ||
+      env('AI_EMBEDDING_MODEL') ||
+      DEFAULT_MODEL,
     dimensions: Number(env('RAG_EMBEDDING_DIMENSIONS') || DEFAULT_DIMENSIONS)
   }
 }
@@ -35,7 +39,7 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
   const attempts = embeddingEndpoints()
   if (!attempts.length) {
     throw new EmbeddingUnavailableError(
-      'Set OPENROUTER_API_KEY or RAG_OMNIROUTE_API_KEY to enable embeddings.'
+      'Set OPENAI_API_KEY, OPENROUTER_API_KEY, RAG_OMNIROUTE_API_KEY or AI_BASE_URL with AI_EMBEDDING_MODEL to enable embeddings.'
     )
   }
 
@@ -54,12 +58,12 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
         const response = await fetch(`${endpoint.base}/embeddings`, {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${endpoint.key}`,
+            ...(endpoint.key ? { Authorization: `Bearer ${endpoint.key}` } : {}),
             'Content-Type': 'application/json',
             'HTTP-Referer': 'https://rowe.local',
             'X-Title': 'Rowe'
           },
-          body: JSON.stringify({ model: modelId, input: texts })
+          body: JSON.stringify({ model: modelIdFor(endpoint, modelId), input: texts })
         })
         if (response.status === 402) {
           sawPaymentRequired = true
@@ -143,28 +147,58 @@ function uniqueModels(ids: string[]): string[] {
   return out
 }
 
-function embeddingEndpoints(): Array<{ base: string; key: string }> {
-  const openrouterKey = env('OPENROUTER_API_KEY')
+type EmbeddingEndpoint = { base: string; key: string; name: string; bareModelIds?: boolean }
+
+/**
+ * OpenAI-compatible /embeddings endpoints, in order. Claude has no embeddings API,
+ * so a Claude-only setup still needs one of these (or falls back to keyword search).
+ * EMBEDDING_PROVIDER (or AI_PROVIDER) moves one of them to the front.
+ */
+export function embeddingEndpoints(): EmbeddingEndpoint[] {
+  const endpoints: EmbeddingEndpoint[] = []
+  const trim = (url: string): string => url.replace(/\/$/, '')
+  const openaiKey = env('OPENAI_API_KEY')
+  if (openaiKey) {
+    endpoints.push({
+      name: 'openai',
+      base: trim(env('OPENAI_BASE_URL') || 'https://api.openai.com/v1'),
+      key: openaiKey,
+      bareModelIds: true
+    })
+  }
   const omniKey = env('RAG_OMNIROUTE_API_KEY')
-  const openrouterBase = (env('RAG_OPENROUTER_BASE_URL') || 'https://openrouter.ai/api/v1').replace(
-    /\/$/,
+  if (omniKey) {
+    endpoints.push({
+      name: 'omniroute',
+      base: trim(env('RAG_OMNIROUTE_BASE_URL') || 'http://127.0.0.1:20128/v1'),
+      key: omniKey
+    })
+  }
+  const openrouterKey = env('OPENROUTER_API_KEY')
+  if (openrouterKey) {
+    endpoints.push({
+      name: 'openrouter',
+      base: trim(env('RAG_OPENROUTER_BASE_URL') || 'https://openrouter.ai/api/v1'),
+      key: openrouterKey
+    })
+  }
+  const customBase = env('AI_BASE_URL')
+  if (customBase && env('AI_EMBEDDING_MODEL')) {
+    endpoints.push({ name: 'custom', base: trim(customBase), key: env('AI_API_KEY') || '' })
+  }
+  const preferred = (
+    env('EMBEDDING_PROVIDER') ||
+    env('AI_PROVIDER') ||
+    env('RAG_AI_GATEWAY') ||
     ''
-  )
-  const omniBase = (env('RAG_OMNIROUTE_BASE_URL') || 'http://127.0.0.1:20128/v1').replace(/\/$/, '')
-  const gateway = (env('RAG_AI_GATEWAY') || '').toLowerCase()
-  const endpoints: Array<{ base: string; key: string }> = []
-  // Prefer OmniRoute first for local/cheap routing when configured.
-  if (omniKey) endpoints.push({ base: omniBase, key: omniKey })
-  if (openrouterKey && !endpoints.some((item) => item.base === openrouterBase)) {
-    endpoints.push({ base: openrouterBase, key: openrouterKey })
-  }
-  if (gateway === 'openrouter' && openrouterKey) {
-    return [
-      { base: openrouterBase, key: openrouterKey },
-      ...endpoints.filter((e) => e.base !== openrouterBase)
-    ]
-  }
-  return endpoints
+  ).toLowerCase()
+  const first = endpoints.filter((item) => item.name === preferred)
+  return [...first, ...endpoints.filter((item) => item.name !== preferred)]
+}
+
+/** Direct OpenAI wants "text-embedding-3-small", routers want "openai/text-embedding-3-small". */
+export function modelIdFor(endpoint: EmbeddingEndpoint, modelId: string): string {
+  return endpoint.bareModelIds ? modelId.replace(/^openai\//, '') : modelId
 }
 
 function env(name: string): string | undefined {
