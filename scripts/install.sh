@@ -20,12 +20,14 @@ esac
 
 VERSION="${ROWE_VERSION:-}"
 if [[ -z "$VERSION" ]]; then
-  VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+  LATEST="$(curl -sSL "https://api.github.com/repos/${REPO}/releases/latest" || true)"
+  VERSION="$(printf '%s' "$LATEST" \
     | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1)"
 fi
 VERSION="${VERSION#v}"
 if [[ -z "$VERSION" ]]; then
-  echo "Could not find the latest Rowe release." >&2
+  echo "No Rowe release is published yet: https://github.com/${REPO}/releases" >&2
+  echo "Push a version tag (for example v1.0.0) to build one, then run this again." >&2
   exit 1
 fi
 
