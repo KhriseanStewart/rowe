@@ -21,9 +21,7 @@ export type ProposedFileEdit = {
   after: string
 }
 
-export type ApplyEditResult =
-  | { ok: true; absolutePath: string }
-  | { ok: false; error: string }
+export type ApplyEditResult = { ok: true; absolutePath: string } | { ok: false; error: string }
 
 const EDIT_FENCE = /```rowe-edit[^\n]*\r?\n?([\s\S]*?)```/gi
 
@@ -102,7 +100,9 @@ function parseEditBody(body: string): {
   // >>>>>>> NEW
   const pathMatch = body.match(/^path:\s*(.+)$/im)
   const descMatch = body.match(/^description:\s*(.+)$/im)
-  const marker = body.match(/<<<<<<<\s*OLD\s*\n([\s\S]*?)\n=======\s*\n([\s\S]*?)\n>>>>>>>\s*NEW\s*$/i)
+  const marker = body.match(
+    /<<<<<<<\s*OLD\s*\n([\s\S]*?)\n=======\s*\n([\s\S]*?)\n>>>>>>>\s*NEW\s*$/i
+  )
   if (pathMatch && marker) {
     return {
       path: pathMatch[1].trim().replace(/^["']|["']$/g, ''),
@@ -157,7 +157,8 @@ function isUsableProjectFile(filePath: string): boolean {
   }
   const normalized = filePath.replace(/\\/g, '/')
   if (/\/flutter\/(bin|dev|examples|packages|engine|artifacts)\b/i.test(normalized)) return false
-  if (/\/(manual_tests|robot_tester|flutter_tools|customer_testing)\b/i.test(normalized)) return false
+  if (/\/(manual_tests|robot_tester|flutter_tools|customer_testing)\b/i.test(normalized))
+    return false
   if (/\/Library\/Application Support\/rowe\/rag\/github\//i.test(normalized)) return false
   return true
 }
@@ -194,13 +195,21 @@ function shallowFindAllByRelative(root: string, relativeLower: string, maxDepth:
       continue
     }
     for (const entry of entries) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'build') {
+      if (
+        entry.name.startsWith('.') ||
+        entry.name === 'node_modules' ||
+        entry.name === 'dist' ||
+        entry.name === 'build'
+      ) {
         continue
       }
       const next = join(current.dir, entry.name)
       if (entry.isFile()) {
         const full = resolve(next).replace(/\\/g, '/').toLowerCase()
-        if ((full.endsWith('/' + relativeLower) || full.endsWith(relativeLower)) && isUsableProjectFile(next)) {
+        if (
+          (full.endsWith('/' + relativeLower) || full.endsWith(relativeLower)) &&
+          isUsableProjectFile(next)
+        ) {
           found.push(resolve(next))
         }
       } else if (entry.isDirectory() && current.depth < maxDepth) {
@@ -228,7 +237,8 @@ function shallowFindAllFiles(root: string, leafLower: string, maxDepth: number):
       continue
     }
     for (const entry of entries) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') continue
+      if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist')
+        continue
       const next = join(current.dir, entry.name)
       if (entry.isFile() && entry.name.toLowerCase() === leafLower && isUsableProjectFile(next)) {
         found.push(resolve(next))
@@ -328,7 +338,9 @@ function hintTokens(pathValue: string): string[] {
     .split('/')
     .flatMap((part) => part.split(/[^a-zA-Z0-9]+/))
     .map((part) => part.trim().toLowerCase())
-    .filter((part) => part.length >= 3 && !['lib', 'src', 'app', 'dart', 'tsx', 'ts', 'js'].includes(part))
+    .filter(
+      (part) => part.length >= 3 && !['lib', 'src', 'app', 'dart', 'tsx', 'ts', 'js'].includes(part)
+    )
 }
 
 function unescapeEditText(value: string): string {

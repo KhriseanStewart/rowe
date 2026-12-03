@@ -1,6 +1,16 @@
 import { app } from 'electron'
 import { execFileSync } from 'child_process'
-import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'fs'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { pipeline } from 'stream/promises'

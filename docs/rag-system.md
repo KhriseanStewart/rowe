@@ -383,7 +383,6 @@ The first usable version is complete when:
 
 This is different from OpenRouter:
 
-
 | Concern        | OpenRouter                                 | OmniRoute                                                                  |
 | -------------- | ------------------------------------------ | -------------------------------------------------------------------------- |
 | Where it runs  | Hosted API                                 | Local gateway or self-hosted server                                        |
@@ -391,7 +390,6 @@ This is different from OpenRouter:
 | Cost           | Provider/OpenRouter usage charges          | No gateway charge; upstream providers still charge or enforce quotas       |
 | API shape      | OpenAI-compatible                          | OpenAI-compatible proxy at localhost                                       |
 | Best Rowe role | Generation and possibly embeddings         | Optional policy layer in front of generation and Cursor-compatible clients |
-
 
 OmniRoute claims substantial compression on eligible tool/context payloads, but those percentages are project claims, not a guarantee for Rowe's prompts. Measure actual input/output tokens and answer quality with Rowe's workload before enabling aggressive modes.
 
@@ -453,12 +451,8 @@ Conceptually:
 const useOmniRoute = process.env.RAG_AI_GATEWAY === 'omniroute'
 
 const ai = new OpenAI({
-  apiKey: useOmniRoute
-    ? process.env.RAG_OMNIROUTE_API_KEY
-    : process.env.OPENROUTER_API_KEY,
-  baseURL: useOmniRoute
-    ? process.env.RAG_OMNIROUTE_BASE_URL
-    : process.env.RAG_OPENROUTER_BASE_URL
+  apiKey: useOmniRoute ? process.env.RAG_OMNIROUTE_API_KEY : process.env.OPENROUTER_API_KEY,
+  baseURL: useOmniRoute ? process.env.RAG_OMNIROUTE_BASE_URL : process.env.RAG_OPENROUTER_BASE_URL
 })
 ```
 

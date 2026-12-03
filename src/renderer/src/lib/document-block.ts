@@ -35,7 +35,10 @@ function parseFrontmatter(raw: string): { meta: DocumentMeta; body: string } {
     return { meta: {}, body: trimmed.trim() }
   }
   const yaml = trimmed.slice(3, end).trim()
-  const body = trimmed.slice(end + 4).replace(/^\n/, '').trim()
+  const body = trimmed
+    .slice(end + 4)
+    .replace(/^\n/, '')
+    .trim()
   const meta: DocumentMeta = {}
   for (const line of yaml.split('\n')) {
     const match = line.match(/^([A-Za-z][\w-]*)\s*:\s*(.*)$/)
@@ -78,12 +81,12 @@ export function sanitizeChatText(text: string): string {
     .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
     .replace(/<\/?tool_call>|<\/?arg_key>|<\/?arg_value>|<\/?parameter>|<\/?parameters>/gi, '')
     .replace(
-      /\[?(?:list_dir|read_file|write_file|mkdir|delete_path|path_exists|run_shell|patch_file)\s*\([^\)]*\)\]?/gi,
+      /\[?(?:list_dir|read_file|write_file|mkdir|delete_path|path_exists|run_shell|patch_file)\s*\([^)]*\)\]?/gi,
       ''
     )
     // Progress lines belong in AgentTrail, not the reply bubble
     .replace(
-      /^[\s>*•\-]*✓?\s*(?:Read|Wrote|Patched|Deleted|Created|Shell|Indexed|Applied)[^\n]*$/gim,
+      /^[\s>*•-]*✓?\s*(?:Read|Wrote|Patched|Deleted|Created|Shell|Indexed|Applied)[^\n]*$/gim,
       ''
     )
     .replace(/^\s*(?:\/Users\/|~\/|[A-Za-z]:\\)[^\n]*?(?:\(\d+\s*chars[^)]*\))?\s*$/gim, '')
@@ -101,9 +104,7 @@ export function sanitizeChatText(text: string): string {
     return block
   })
   if (/%PDF|\\nxref|\\nstartxref|%%EOF/.test(cleaned)) {
-    cleaned = cleaned
-      .replace(/[\s\S]*?%%EOF[\s\S]*/g, '')
-      .replace(/%PDF[\s\S]*/g, '')
+    cleaned = cleaned.replace(/[\s\S]*?%%EOF[\s\S]*/g, '').replace(/%PDF[\s\S]*/g, '')
   }
   return cleanPreamble(cleaned)
 }

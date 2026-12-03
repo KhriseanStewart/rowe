@@ -60,10 +60,7 @@ export function getThread(id: string): HistoryThread | undefined {
   return readHistory().threads.find((thread) => thread.id === id)
 }
 
-export function createThread(
-  title = 'New chat',
-  options?: { agentId?: string }
-): HistoryThread {
+export function createThread(title = 'New chat', options?: { agentId?: string }): HistoryThread {
   const now = Date.now()
   const thread: HistoryThread = {
     id: randomUUID(),

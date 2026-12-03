@@ -107,7 +107,10 @@ export async function ensureLocalProject(input: {
   })
 }
 
-export async function addGithubProject(input: { repo: string; name?: string }): Promise<StoredProject> {
+export async function addGithubProject(input: {
+  repo: string
+  name?: string
+}): Promise<StoredProject> {
   await migrateRag()
   const repo = await inspectGithubRepo(input.repo)
   const existing = await getPool().query<ProjectRow>(
@@ -168,7 +171,12 @@ export async function removeProject(id: string): Promise<StoredProject[]> {
   }
   await getPool().query('DELETE FROM rag_projects WHERE id = $1 AND owner_id <> $2', [id, 'public'])
   if (project?.source === 'github') {
-    const dest = join(app.getPath('userData'), 'rag', 'github', project.location.replaceAll('/', '__'))
+    const dest = join(
+      app.getPath('userData'),
+      'rag',
+      'github',
+      project.location.replaceAll('/', '__')
+    )
     rmSync(dest, { recursive: true, force: true })
   }
   return listProjects()
@@ -192,10 +200,10 @@ export async function refreshProject(id: string): Promise<StoredProject> {
 
 export async function setProjectSelected(id: string, selected: boolean): Promise<StoredProject[]> {
   await migrateRag()
-  await getPool().query(
-    `UPDATE rag_projects SET selected = $2, updated_at = now() WHERE id = $1`,
-    [id, selected]
-  )
+  await getPool().query(`UPDATE rag_projects SET selected = $2, updated_at = now() WHERE id = $1`, [
+    id,
+    selected
+  ])
   return listProjects()
 }
 

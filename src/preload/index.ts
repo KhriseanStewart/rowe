@@ -37,6 +37,53 @@ type JarvisAskOptions = {
   pin?: boolean
 }
 
+type MeetingTranscriptLine = {
+  id: string
+  text: string
+  at: number
+  speaker?: 'you' | 'them'
+  partial?: boolean
+}
+
+type MeetingNote = {
+  id: string
+  title: string
+  startedAt: number
+  endedAt: number
+  lineCount: number
+  preview: string
+  path: string
+}
+
+type MeetingNoteDetail = MeetingNote & {
+  lines: MeetingTranscriptLine[]
+  files: string[]
+  answers: Array<{ question: string; answer: string; at: number }>
+  summary?: string
+}
+
+type MeetingState = {
+  active: boolean
+  listening: boolean
+  preparing?: boolean
+  modelReady?: boolean
+  micEnabled?: boolean
+  autoAnswer?: boolean
+  selfName?: string
+  lines: MeetingTranscriptLine[]
+  files: string[]
+  selectedId?: string
+  answer?: string
+  question?: string
+  status: 'idle' | 'listening' | 'preparing' | 'answering' | 'answered' | 'error'
+  error?: string
+  progress?: string
+  meetingId?: string
+  notes?: MeetingNote[]
+  hotkeys?: Array<{ action: string; label: string; description: string }>
+  hotkeyWarning?: string
+}
+
 type SnipGain = {
   ready: boolean
   commands: number
@@ -192,6 +239,40 @@ const api = {
   insertJarvisDraft: (mode?: 'paste' | 'reply'): Promise<void> =>
     ipcRenderer.invoke('jarvis:insert', mode),
   copyJarvisDraft: (): Promise<string> => ipcRenderer.invoke('jarvis:copy'),
+  askHighlight: (): Promise<void> => ipcRenderer.invoke('highlight:ask'),
+  startMeeting: (): Promise<MeetingState> => ipcRenderer.invoke('meeting:start'),
+  stopMeeting: (): Promise<MeetingState> => ipcRenderer.invoke('meeting:stop'),
+  getMeetingState: (): Promise<MeetingState> => ipcRenderer.invoke('meeting:state'),
+  setMeetingListening: (on: boolean): Promise<MeetingState> =>
+    ipcRenderer.invoke('meeting:set-listening', on),
+  setMeetingMic: (on: boolean): Promise<MeetingState> => ipcRenderer.invoke('meeting:set-mic', on),
+  setMeetingAutoAnswer: (on: boolean): Promise<MeetingState> =>
+    ipcRenderer.invoke('meeting:set-auto-answer', on),
+  selectMeetingLine: (id?: string): Promise<MeetingState> =>
+    ipcRenderer.invoke('meeting:select-line', id),
+  addMeetingFiles: (): Promise<MeetingState> => ipcRenderer.invoke('meeting:add-files'),
+  removeMeetingFile: (path: string): Promise<MeetingState> =>
+    ipcRenderer.invoke('meeting:remove-file', path),
+  sendMeetingMicChunk: (samples: number[] | Int16Array): Promise<void> =>
+    ipcRenderer.invoke('meeting:mic-chunk', samples),
+  answerMeeting: (): Promise<void> => ipcRenderer.invoke('meeting:answer'),
+  clearMeetingAnswer: (): Promise<MeetingState> => ipcRenderer.invoke('meeting:clear-answer'),
+  setMeetingFocusable: (focusable: boolean): Promise<void> =>
+    ipcRenderer.invoke('meeting:set-focusable', focusable),
+  listMeetingNotes: (): Promise<MeetingNote[]> => ipcRenderer.invoke('meeting:notes-list'),
+  searchMeetingNotes: (query: string): Promise<MeetingNote[]> =>
+    ipcRenderer.invoke('meeting:notes-search', query),
+  openMeetingNote: (id: string): Promise<MeetingNoteDetail | undefined> =>
+    ipcRenderer.invoke('meeting:notes-open', id),
+  deleteMeetingNote: (id: string): Promise<MeetingNote[]> =>
+    ipcRenderer.invoke('meeting:notes-delete', id),
+  exportMeetingNotesTxt: (): Promise<
+    { canceled: true } | { canceled: false; path: string; count: number }
+  > => ipcRenderer.invoke('meeting:notes-export-txt'),
+  summarizeMeetingNote: (
+    id: string
+  ): Promise<{ ok: true; note: MeetingNoteDetail } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('meeting:notes-summarize', id),
   getSnipGain: (): Promise<SnipGain> => ipcRenderer.invoke('snip:gain'),
   getAuthStatus: (): Promise<AuthStatus> => ipcRenderer.invoke('auth:status'),
   updateProfileContext: (context: string): Promise<void> =>
@@ -237,15 +318,13 @@ const api = {
   setTray: (enabled: boolean): Promise<AuthStatus> => ipcRenderer.invoke('tray:set', enabled),
   pickLocalFolder: (): Promise<{ path: string; bookmark?: string } | undefined> =>
     ipcRenderer.invoke('projects:pick-folder'),
-  requestTrayFileAccess: (
-    request?: {
-      question?: string
-      defaultPath?: string
-      targetLabel?: string
-      reason?: string
-      wantFile?: boolean
-    }
-  ): Promise<{ granted: boolean; path?: string; bookmark?: string }> =>
+  requestTrayFileAccess: (request?: {
+    question?: string
+    defaultPath?: string
+    targetLabel?: string
+    reason?: string
+    wantFile?: boolean
+  }): Promise<{ granted: boolean; path?: string; bookmark?: string }> =>
     ipcRenderer.invoke('tray:request-file-access', request),
   getTrayFileAccess: (): Promise<boolean> => ipcRenderer.invoke('tray:file-access'),
   exportDocumentPdf: (input: {
@@ -269,8 +348,10 @@ const api = {
   }): Promise<ReferenceProject> => ipcRenderer.invoke('projects:add-local', input),
   addGithubProject: (input: { repo: string; name?: string }): Promise<ReferenceProject> =>
     ipcRenderer.invoke('projects:add-github', input),
-  removeProject: (id: string): Promise<ReferenceProject[]> => ipcRenderer.invoke('projects:remove', id),
-  refreshProject: (id: string): Promise<ReferenceProject> => ipcRenderer.invoke('projects:refresh', id),
+  removeProject: (id: string): Promise<ReferenceProject[]> =>
+    ipcRenderer.invoke('projects:remove', id),
+  refreshProject: (id: string): Promise<ReferenceProject> =>
+    ipcRenderer.invoke('projects:refresh', id),
   selectProject: (id: string, selected: boolean): Promise<ReferenceProject[]> =>
     ipcRenderer.invoke('projects:select', id, selected),
   askRag: (
@@ -451,7 +532,8 @@ const api = {
     }
   },
   onCompanionStatus: (listener: (active: boolean) => void): (() => void) => {
-    const handler = (_event: unknown, payload: { active: boolean }): void => listener(payload.active)
+    const handler = (_event: unknown, payload: { active: boolean }): void =>
+      listener(payload.active)
     ipcRenderer.on('companion:status', handler)
     return () => {
       ipcRenderer.removeListener('companion:status', handler)
@@ -462,6 +544,20 @@ const api = {
     ipcRenderer.on('jarvis:state', handler)
     return () => {
       ipcRenderer.removeListener('jarvis:state', handler)
+    }
+  },
+  onMeetingState: (listener: (state: MeetingState) => void): (() => void) => {
+    const handler = (_event: unknown, state: MeetingState): void => listener(state)
+    ipcRenderer.on('meeting:state', handler)
+    return () => {
+      ipcRenderer.removeListener('meeting:state', handler)
+    }
+  },
+  onMeetingScroll: (listener: (direction: 'up' | 'down') => void): (() => void) => {
+    const handler = (_event: unknown, direction: 'up' | 'down'): void => listener(direction)
+    ipcRenderer.on('meeting:scroll', handler)
+    return () => {
+      ipcRenderer.removeListener('meeting:scroll', handler)
     }
   }
 }

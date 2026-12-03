@@ -10,7 +10,5 @@ const surface = new URLSearchParams(window.location.search).get('surface')
 document.documentElement.dataset.surface = surface === 'tray' ? 'tray' : 'app'
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    {surface === 'tray' ? <TrayApp /> : <App />}
-  </StrictMode>
+  <StrictMode>{surface === 'tray' ? <TrayApp /> : <App />}</StrictMode>
 )

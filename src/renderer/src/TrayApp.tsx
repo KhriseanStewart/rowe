@@ -78,6 +78,12 @@ const COMMANDS: SlashCommand[] = [
     insert: '/clear'
   },
   {
+    id: 'meeting',
+    label: '/meeting',
+    description: 'Open Meeting Mode (live transcript + speakable answers)',
+    insert: '/meeting'
+  },
+  {
     id: 'hide',
     label: '/hide',
     description: 'Hide this panel (show again with Control-Command-S)',
@@ -116,7 +122,7 @@ function parseSlash(raw: string): {
 } {
   const trimmed = raw.trim()
   const match = trimmed.match(
-    /^\/(systemai|system|cursor|agent-file|agent-run|agent-stop|agents|agent|clear|hide|files|app|close)(?:\s+([\s\S]*))?$/i
+    /^\/(systemai|system|cursor|agent-file|agent-run|agent-stop|agents|agent|meeting|clear|hide|files|app|close)(?:\s+([\s\S]*))?$/i
   )
   if (!match) {
     return { text: raw }
@@ -131,7 +137,8 @@ function parseSlash(raw: string): {
     command === 'files' ||
     command === 'agents' ||
     command === 'agent-file' ||
-    command === 'agent-stop'
+    command === 'agent-stop' ||
+    command === 'meeting'
   ) {
     return { text: '', command }
   }
@@ -220,9 +227,13 @@ export default function TrayApp(): React.JSX.Element {
 
   const showCommands = filteredCommands.length > 0
 
-  useEffect(() => {
+  // Reset the highlighted command whenever the slash query changes (adjusted during
+  // render rather than in an effect, so it doesn't cost an extra render pass).
+  const [commandIndexQuery, setCommandIndexQuery] = useState(slashQuery)
+  if (commandIndexQuery !== slashQuery) {
+    setCommandIndexQuery(slashQuery)
     setCommandIndex(0)
-  }, [slashQuery])
+  }
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
@@ -234,7 +245,10 @@ export default function TrayApp(): React.JSX.Element {
 
   useEffect(() => {
     inputRef.current?.focus()
-    void window.api.isTrayExpanded().then(setExpanded).catch(() => undefined)
+    void window.api
+      .isTrayExpanded()
+      .then(setExpanded)
+      .catch(() => undefined)
     void window.api
       .getActiveAgent()
       .then(async (agent) => {
@@ -249,6 +263,10 @@ export default function TrayApp(): React.JSX.Element {
     window.localStorage.setItem(STORAGE_KEY, engine)
     void window.api.selectCompanionAi(engine).catch(() => undefined)
   }, [engine])
+
+  const pushSystem = (text: string): void => {
+    setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'system', text }])
+  }
 
   useEffect(() => {
     const append = (chunk: string): void => {
@@ -279,10 +297,6 @@ export default function TrayApp(): React.JSX.Element {
       offAgent()
     }
   }, [])
-
-  const pushSystem = (text: string): void => {
-    setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'system', text }])
-  }
 
   const askRowe = async (text: string, active: Engine): Promise<void> => {
     if (!text || busyRef.current) return
@@ -346,7 +360,9 @@ export default function TrayApp(): React.JSX.Element {
           pushSystem('System AI needs folder access on this device before it can use your files.')
           const access = await window.api.requestTrayFileAccess({ question: text })
           if (!access.granted) {
-            throw new Error('Folder access was not granted. Use /files when you are ready to add a folder.')
+            throw new Error(
+              'Folder access was not granted. Use /files when you are ready to add a folder.'
+            )
           }
           pushSystem(
             access.path
@@ -422,6 +438,15 @@ export default function TrayApp(): React.JSX.Element {
     if (command.id === 'clear') {
       setMessages([])
       clearInput()
+      return
+    }
+    if (command.id === 'meeting') {
+      clearInput()
+      void window.api.startMeeting().then(
+        () => pushSystem('Meeting Mode opened.'),
+        (error: unknown) =>
+          pushSystem(error instanceof Error ? error.message : 'Could not start Meeting Mode.')
+      )
       return
     }
     if (command.id === 'hide') {
@@ -522,6 +547,16 @@ export default function TrayApp(): React.JSX.Element {
     if (parsed.command === 'clear') {
       setMessages([])
       clearInput()
+      return
+    }
+    if (parsed.command === 'meeting') {
+      clearInput()
+      try {
+        await window.api.startMeeting()
+        pushSystem('Meeting Mode opened. Listening for Zoom/Webex audio.')
+      } catch (error) {
+        pushSystem(error instanceof Error ? error.message : 'Could not start Meeting Mode.')
+      }
       return
     }
     if (parsed.command === 'hide') {
@@ -706,7 +741,11 @@ export default function TrayApp(): React.JSX.Element {
           >
             {busy ? <VoiceOrb className="tray-brand-orb" label="Rowe thinking" /> : null}
             <span className="tray-brand-label">
-              {activeAgent ? `Agent · ${activeAgent.name}` : engine === 'system' ? 'System' : 'Cursor'}
+              {activeAgent
+                ? `Agent · ${activeAgent.name}`
+                : engine === 'system'
+                  ? 'System'
+                  : 'Cursor'}
             </span>
           </div>
           <textarea
@@ -727,24 +766,49 @@ export default function TrayApp(): React.JSX.Element {
           />
           <button
             type="button"
+            className="tray-meeting"
+            aria-label="Open Meeting Mode"
+            title="Meeting Mode"
+            onClick={() => {
+              void window.api.startMeeting().then(
+                () => pushSystem('Meeting Mode opened.'),
+                (error: unknown) =>
+                  pushSystem(
+                    error instanceof Error ? error.message : 'Could not start Meeting Mode.'
+                  )
+              )
+            }}
+          >
+            Meet
+          </button>
+          <button
+            type="button"
             className="tray-expand"
             aria-label={expanded ? 'Collapse tray' : 'Expand tray'}
             aria-pressed={expanded}
-            onClick={() => {
+            title={expanded ? 'Collapse' : 'Expand'}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
               void window.api.toggleTrayExpand().then(setExpanded)
             }}
           >
             {expanded ? (
-              <svg className="size-2.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+              <svg className="size-3" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
                 <path d="M4.5 3.5h3v1.2h-1.8V6.5H4.5V3.5Zm4 0h3V6.5h-1.2V4.7H8.5V3.5Zm-4 6h1.2v1.8H8.5v1.2h-3V9.5Zm5.8 0H12.5v3h-3v-1.2h1.8V9.5Z" />
               </svg>
             ) : (
-              <svg className="size-2.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-                <path d="M3.5 3.5h3.2v1.2H4.7v1.8H3.5V3.5Zm5.8 0H12.5V6.5h-1.2V4.7H9.3V3.5ZM3.5 9.5h1.2v1.8h1.8v1.2H3.5V9.5Zm7.8 0H12.5v3H9.3v-1.2h1.8V9.5Z" />
+              <svg className="size-3" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+                <path d="M8 3.2a.75.75 0 0 1 .75.75v3.3h3.3a.75.75 0 0 1 0 1.5h-3.3v3.3a.75.75 0 0 1-1.5 0v-3.3h-3.3a.75.75 0 0 1 0-1.5h3.3v-3.3A.75.75 0 0 1 8 3.2Z" />
               </svg>
             )}
           </button>
-          <button type="submit" disabled={(!value.trim() && !showCommands) || busy} aria-label="Send" className="tray-send">
+          <button
+            type="submit"
+            disabled={(!value.trim() && !showCommands) || busy}
+            aria-label="Send"
+            className="tray-send"
+          >
             <svg className="size-2.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
               <path d="M8 2.4a.7.7 0 0 1 .7.7v7.9l2.3-2.3a.7.7 0 1 1 1 1L8.5 13.7a.7.7 0 0 1-1 0L3.95 9.7a.7.7 0 0 1 1-1l2.35 2.35V3.1A.7.7 0 0 1 8 2.4Z" />
             </svg>
@@ -779,14 +843,16 @@ export default function TrayApp(): React.JSX.Element {
       >
         {messages.length === 0 && !showCommands ? (
           <p className="tray-hint">
-            Type / for commands · /agent name · /files · /hide ·{' '}
+            Type / for commands · Meet button or /meeting · /files · /hide ·{' '}
             {window.api.platform === 'darwin' ? '⌃⌘S' : 'Ctrl+Alt+S'} to show
           </p>
         ) : messages.length === 0 ? null : (
           <div className="tray-messages">
             {messages.map((message, index) => {
               const parsed =
-                message.role === 'assistant' && !message.edits?.length && message.text.includes('```rowe-edit')
+                message.role === 'assistant' &&
+                !message.edits?.length &&
+                message.text.includes('```rowe-edit')
                   ? parseRoweEditsFromText(message.text)
                   : null
               const displayText = parsed?.edits.length ? parsed.text : message.text
@@ -796,7 +862,10 @@ export default function TrayApp(): React.JSX.Element {
               if (emptyAssistant && !busy) return null
               const userRequest =
                 message.role === 'assistant'
-                  ? [...messages].slice(0, index).reverse().find((item) => item.role === 'user')?.text
+                  ? [...messages]
+                      .slice(0, index)
+                      .reverse()
+                      .find((item) => item.role === 'user')?.text
                   : undefined
 
               return (
@@ -830,7 +899,9 @@ export default function TrayApp(): React.JSX.Element {
                             userRequest={userRequest}
                           />
                         ) : null}
-                        {displayEdits?.length ? <EditProposals edits={displayEdits} compact /> : null}
+                        {displayEdits?.length ? (
+                          <EditProposals edits={displayEdits} compact />
+                        ) : null}
                       </>
                     ) : (
                       <p className="whitespace-pre-wrap">{message.text}</p>

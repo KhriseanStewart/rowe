@@ -1,8 +1,19 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import './runtime-env'
+// Must load before anything that registers IPC handlers.
+import './web-security'
+import { app, shell, BrowserWindow, ipcMain, screen, session as electronSession } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import { hideTrayWindow, initTray, destroyTray, setTrayClickHandler, setOpenAppHandler, toggleTrayExpanded, isTrayExpanded } from './tray-window'
+import {
+  hideTrayWindow,
+  initTray,
+  destroyTray,
+  setTrayClickHandler,
+  setOpenAppHandler,
+  toggleTrayExpanded,
+  isTrayExpanded
+} from './tray-window'
 import {
   connectCursor,
   disconnectCursor,
@@ -11,7 +22,13 @@ import {
   type CursorImage
 } from './cursor'
 import { getSnipGain, prepareSnipRuntime } from './snip'
-import { getSettings, updateSettings, planAllowsAskLocal, recordLocalPlanUsage, type LocalPlan } from './settings'
+import {
+  getSettings,
+  updateSettings,
+  planAllowsAskLocal,
+  recordLocalPlanUsage,
+  type LocalPlan
+} from './settings'
 import {
   connectGithub,
   disconnectGithub,
@@ -21,7 +38,16 @@ import {
   openGithubTokenPage
 } from './github'
 import { githubOAuthConfigured, signInWithGithubOAuth } from './github-oauth'
-import { inspectLocalFolder, pickLocalFolder, requestTrayFileAccess, trayFileAccessGranted, getWorkspaceRoots, isPathGranted, resolveAccessTargetFromQuestion, type FileAccessRequest } from './local-folder'
+import {
+  inspectLocalFolder,
+  pickLocalFolder,
+  requestTrayFileAccess,
+  trayFileAccessGranted,
+  getWorkspaceRoots,
+  isPathGranted,
+  resolveAccessTargetFromQuestion,
+  type FileAccessRequest
+} from './local-folder'
 import { applyProposedEdit } from './file-edits'
 import { exportDocumentPdf, type ExportDocumentPdfInput } from './documents'
 import {
@@ -37,19 +63,15 @@ import { answerWithRag, ragIsConfigured } from './rag/system-ai'
 import { ragEvents } from './rag/events'
 import { agentProgress } from './agent-progress'
 import { searchRag } from './rag/retrieve'
-import { resolveProjectsForQuestion, listLocalProjects, wantsWorkspaceInventory, buildWorkspaceInventoryContext } from './rag/workspace'
+import {
+  resolveProjectsForQuestion,
+  listLocalProjects,
+  wantsWorkspaceInventory,
+  buildWorkspaceInventoryContext
+} from './rag/workspace'
 import { buildCursorHandoff } from './rag/handoff'
-import {
-  ensurePublicYellowPagesSeeded,
-  getPublicYellowPagesProjectIds
-} from './rag/yellow-pages'
-import {
-  appendMessage,
-  createThread,
-  deleteThread,
-  getThread,
-  listThreads
-} from './history'
+import { ensurePublicYellowPagesSeeded, getPublicYellowPagesProjectIds } from './rag/yellow-pages'
+import { appendMessage, createThread, deleteThread, getThread, listThreads } from './history'
 import {
   buildAgentAttachmentContext,
   clearActiveAgent,
@@ -70,6 +92,7 @@ import {
   type AgentRunStatus
 } from './agent-runner'
 import {
+  askHighlight,
   copyJarvisDraft,
   hideJarvis,
   insertJarvisDraft,
@@ -78,8 +101,32 @@ import {
   selectCompanionAi,
   startCompanion,
   stopCompanion,
-  submitJarvisNote
+  submitJarvisNote,
+  syncQuickAsk
 } from './companion'
+import { excludeFromCapture } from './exclude-from-capture'
+import {
+  addMeetingFiles,
+  clearMeetingAnswer,
+  exportNotesTxt,
+  getMeetingState,
+  ingestMicChunk,
+  isMeetingActive,
+  listNotes,
+  openNote,
+  removeMeetingFile,
+  removeNote,
+  searchNotes,
+  selectTranscriptLine,
+  setAutoAnswer,
+  setListening,
+  setMicEnabled,
+  startMeeting,
+  stopMeeting,
+  summarizeNote
+} from './meeting/session'
+import { answerMeetingQuestion } from './meeting/answer'
+import { setMeetingWindowFocusable } from './meeting/window'
 import { loadRenderer } from './renderer-url'
 import {
   clearAuthSession,
@@ -132,7 +179,7 @@ export function createWindow(): BrowserWindow {
         }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true
     }
   })
 
@@ -147,10 +194,7 @@ export function createWindow(): BrowserWindow {
     }
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
+  // Link / window.open handling is applied app-wide in ./web-security.
 
   loadRenderer(mainWindow, 'app')
   mainWindow.on('closed', () => {
@@ -164,7 +208,24 @@ export function showMainWindow(): void {
   if (window.isMinimized()) {
     window.restore()
   }
+  // Keep the main window on a visible display (multi-monitor / off-screen recovery).
+  const { workArea } = screen.getPrimaryDisplay()
+  const bounds = window.getBounds()
+  const onScreen =
+    bounds.x + bounds.width > workArea.x &&
+    bounds.x < workArea.x + workArea.width &&
+    bounds.y + bounds.height > workArea.y &&
+    bounds.y < workArea.y + workArea.height
+  if (!onScreen) {
+    window.setBounds({
+      x: workArea.x + 80,
+      y: workArea.y + 80,
+      width: Math.min(bounds.width, workArea.width - 100),
+      height: Math.min(bounds.height, workArea.height - 100)
+    })
+  }
   window.show()
+  window.moveTop()
   window.focus()
 }
 
@@ -206,8 +267,21 @@ app.whenReady().then(() => {
     app.dock?.setIcon(icon)
   }
 
+  electronSession.defaultSession.setPermissionRequestHandler(
+    (_webContents, permission, callback) => {
+      // Mic capture for Meeting Mode (You / Them dual transcript).
+      if (permission === 'media') {
+        callback(true)
+        return
+      }
+      callback(false)
+    }
+  )
+
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
+    // Keep tray, Companion, chip, and main UI out of Zoom / Webex screen share.
+    excludeFromCapture(window)
   })
 
   ipcMain.handle('window:close', (event) => {
@@ -249,15 +323,22 @@ app.whenReady().then(() => {
 
   ipcMain.handle('plan:status', () => getSettings().plan ?? null)
 
-  ipcMain.handle('plan:record-usage', (_event, delta: {
-    openRouterSpendUsd?: number
-    promptTokens?: number
-    completionTokens?: number
-    askCount?: number
-  }) => recordLocalPlanUsage(delta) ?? null)
+  ipcMain.handle(
+    'plan:record-usage',
+    (
+      _event,
+      delta: {
+        openRouterSpendUsd?: number
+        promptTokens?: number
+        completionTokens?: number
+        askCount?: number
+      }
+    ) => recordLocalPlanUsage(delta) ?? null
+  )
 
   ipcMain.handle('auth:connect-cursor', async (_event, apiKey?: string) => {
     const connection = await connectCursor(apiKey)
+    syncQuickAsk()
     return { ...authStatus(), connection }
   })
 
@@ -278,7 +359,9 @@ app.whenReady().then(() => {
 
   ipcMain.handle('projects:pick-folder', (event) => pickLocalFolder(event.sender))
 
-  ipcMain.handle('tray:request-file-access', (event, request?: FileAccessRequest) => requestTrayFileAccess(event.sender, request))
+  ipcMain.handle('tray:request-file-access', (event, request?: FileAccessRequest) =>
+    requestTrayFileAccess(event.sender, request)
+  )
   ipcMain.handle('tray:file-access', () => trayFileAccessGranted())
   ipcMain.handle('projects:workspace-roots', () => getWorkspaceRoots())
   ipcMain.handle('projects:list-local', () => listLocalProjects())
@@ -295,8 +378,9 @@ app.whenReady().then(() => {
 
   ipcMain.handle('projects:list', () => listProjects())
 
-  ipcMain.handle('projects:add-local', (_event, input: { path: string; name?: string; bookmark?: string }) =>
-    addLocalProject(input)
+  ipcMain.handle(
+    'projects:add-local',
+    (_event, input: { path: string; name?: string; bookmark?: string }) => addLocalProject(input)
   )
 
   ipcMain.handle('projects:add-github', (_event, input: { repo: string; name?: string }) =>
@@ -330,7 +414,7 @@ app.whenReady().then(() => {
       const accessTarget = resolveAccessTargetFromQuestion(question)
       const needsSpecific =
         Boolean(accessTarget?.defaultPath) && !isPathGranted(accessTarget!.defaultPath!)
-      const needsGeneric = !trayFileAccessGranted() && !(active?.attachmentPaths.length)
+      const needsGeneric = !trayFileAccessGranted() && !active?.attachmentPaths.length
       if (needsSpecific || needsGeneric) {
         const access = await requestTrayFileAccess(event.sender, {
           question,
@@ -381,7 +465,8 @@ app.whenReady().then(() => {
             question
           ))
       const inventoryContext = shouldInventory ? await buildWorkspaceInventoryContext(question) : ''
-      const liveContext = [attachmentContext, inventoryContext].filter(Boolean).join('\n\n') || undefined
+      const liveContext =
+        [attachmentContext, inventoryContext].filter(Boolean).join('\n\n') || undefined
       const preferHints = [
         active?.name || '',
         active?.slug || '',
@@ -428,10 +513,8 @@ app.whenReady().then(() => {
 
   ipcMain.handle(
     'edits:apply',
-    async (
-      event,
-      edit: { absolutePath: string; oldText: string; newText: string }
-    ) => applyProposedEdit(edit, event.sender)
+    async (event, edit: { absolutePath: string; oldText: string; newText: string }) =>
+      applyProposedEdit(edit, event.sender)
   )
 
   ipcMain.handle('agents:list', () => listAgents())
@@ -461,35 +544,32 @@ app.whenReady().then(() => {
     if (!agent) return undefined
     return getAgentThread(agent)
   })
-  ipcMain.handle(
-    'agents:run',
-    async (event, input: { name?: string; goal: string }) => {
-      const agent = input.name ? getOrCreateAgent(input.name) : getActiveAgent()
-      if (!agent) {
-        throw new Error('No agent. Use /agent <name> first.')
-      }
-      // An attachment is already explicit local context; otherwise a background
-      // run gets a user-selected workspace before it attempts project discovery.
-      const accessTarget = resolveAccessTargetFromQuestion(input.goal)
-      const needsSpecific =
-        Boolean(accessTarget?.defaultPath) && !isPathGranted(accessTarget!.defaultPath!)
-      const needsGeneric = !trayFileAccessGranted() && !agent.attachmentPaths.length
-      if (needsSpecific || needsGeneric) {
-        const access = await requestTrayFileAccess(event.sender, {
-          question: input.goal,
-          ...accessTarget
-        })
-        if (!access.granted) {
-          throw new Error(
-            accessTarget?.targetLabel
-              ? `Access to “${accessTarget.targetLabel}” was not granted. Use /files when you are ready to add that folder.`
-              : 'Folder access was not granted. Use /files when you are ready to add a folder.'
-          )
-        }
-      }
-      return startAgentRun(agent, input.goal)
+  ipcMain.handle('agents:run', async (event, input: { name?: string; goal: string }) => {
+    const agent = input.name ? getOrCreateAgent(input.name) : getActiveAgent()
+    if (!agent) {
+      throw new Error('No agent. Use /agent <name> first.')
     }
-  )
+    // An attachment is already explicit local context; otherwise a background
+    // run gets a user-selected workspace before it attempts project discovery.
+    const accessTarget = resolveAccessTargetFromQuestion(input.goal)
+    const needsSpecific =
+      Boolean(accessTarget?.defaultPath) && !isPathGranted(accessTarget!.defaultPath!)
+    const needsGeneric = !trayFileAccessGranted() && !agent.attachmentPaths.length
+    if (needsSpecific || needsGeneric) {
+      const access = await requestTrayFileAccess(event.sender, {
+        question: input.goal,
+        ...accessTarget
+      })
+      if (!access.granted) {
+        throw new Error(
+          accessTarget?.targetLabel
+            ? `Access to “${accessTarget.targetLabel}” was not granted. Use /files when you are ready to add that folder.`
+            : 'Folder access was not granted. Use /files when you are ready to add a folder.'
+        )
+      }
+    }
+    return startAgentRun(agent, input.goal)
+  })
   ipcMain.handle('agents:stop', (_event, nameOrId?: string) => {
     const agent = nameOrId ? getAgent(nameOrId) : getActiveAgent()
     if (!agent) return { stopped: false }
@@ -509,7 +589,6 @@ app.whenReady().then(() => {
     })
   })
 
-
   ipcMain.handle(
     'rag:handoff',
     async (
@@ -522,7 +601,11 @@ app.whenReady().then(() => {
         sendToCursor?: boolean
       }
     ) => {
-      const citations = await searchRag({ question: input.task, projectIds: input.projectIds, limit: 8 })
+      const citations = await searchRag({
+        question: input.task,
+        projectIds: input.projectIds,
+        limit: 8
+      })
       const brief = buildCursorHandoff({
         task: input.task,
         targetWorkspace: input.targetWorkspace,
@@ -530,7 +613,9 @@ app.whenReady().then(() => {
         constraints: input.constraints
       })
       if (input.sendToCursor) {
-        const text = await sendCursorPrompt(brief, (chunk) => event.sender.send('cursor:delta', chunk))
+        const text = await sendCursorPrompt(brief, (chunk) =>
+          event.sender.send('cursor:delta', chunk)
+        )
         return { brief, text, citations }
       }
       return { brief, citations }
@@ -556,6 +641,7 @@ app.whenReady().then(() => {
   ipcMain.handle('auth:disconnect', async () => {
     disconnectGithub()
     disconnectCursor()
+    syncQuickAsk()
     return authStatus()
   })
 
@@ -570,7 +656,9 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('cursor:connect', async (_event, apiKey?: string) => {
-    return connectCursor(apiKey)
+    const connection = await connectCursor(apiKey)
+    syncQuickAsk()
+    return connection
   })
 
   ipcMain.handle(
@@ -611,8 +699,10 @@ app.whenReady().then(() => {
   ipcMain.handle('users:clear-session', () => {
     clearAuthSession()
   })
-  ipcMain.handle('users:track-presence', (_event, extras?: { github?: string; cursor?: boolean; platform?: string }) =>
-    trackPresence(extras || {})
+  ipcMain.handle(
+    'users:track-presence',
+    (_event, extras?: { github?: string; cursor?: boolean; platform?: string }) =>
+      trackPresence(extras || {})
   )
   ipcMain.handle('users:get-profile', () => getUserProfile())
   ipcMain.handle('users:save-profile', (_event, profile) => saveUserProfile(profile))
@@ -623,8 +713,9 @@ app.whenReady().then(() => {
   ipcMain.handle('users:save-plan', (_event, planId: 'free' | 'pro') => saveUserPlan(planId))
   ipcMain.handle('users:sync-usage', (_event, entry) => syncUsageFromLocal(entry))
   ipcMain.handle('users:list-usage', (_event, limitCount?: number) => listUsageLogs(limitCount))
-  ipcMain.handle('users:track-event', (_event, name: string, payload?: Record<string, string | boolean>) =>
-    trackEvent(name, payload)
+  ipcMain.handle(
+    'users:track-event',
+    (_event, name: string, payload?: Record<string, string | boolean>) => trackEvent(name, payload)
   )
   ipcMain.handle('users:presence-stats', () => readPresenceStats())
 
@@ -665,6 +756,40 @@ app.whenReady().then(() => {
     return copyJarvisDraft()
   })
 
+  ipcMain.handle('highlight:ask', () => {
+    askHighlight()
+  })
+
+  ipcMain.handle('meeting:start', () => startMeeting())
+  ipcMain.handle('meeting:stop', () => stopMeeting())
+  ipcMain.handle('meeting:state', () => getMeetingState())
+  ipcMain.handle('meeting:set-listening', (_event, on: boolean) => setListening(Boolean(on)))
+  ipcMain.handle('meeting:set-mic', (_event, on: boolean) => setMicEnabled(Boolean(on)))
+  ipcMain.handle('meeting:set-auto-answer', (_event, on: boolean) => setAutoAnswer(Boolean(on)))
+  ipcMain.handle('meeting:select-line', (_event, id?: string) => selectTranscriptLine(id))
+  ipcMain.handle('meeting:add-files', (event) => addMeetingFiles(event.sender))
+  ipcMain.handle('meeting:remove-file', (_event, path: string) =>
+    removeMeetingFile(String(path || ''))
+  )
+  ipcMain.handle('meeting:mic-chunk', (_event, samples: number[] | Int16Array) => {
+    ingestMicChunk(samples)
+  })
+  ipcMain.handle('meeting:answer', () => {
+    void answerMeetingQuestion()
+  })
+  ipcMain.handle('meeting:clear-answer', () => clearMeetingAnswer())
+  ipcMain.handle('meeting:set-focusable', (_event, focusable: boolean) =>
+    setMeetingWindowFocusable(Boolean(focusable))
+  )
+  ipcMain.handle('meeting:notes-list', () => listNotes())
+  ipcMain.handle('meeting:notes-search', (_event, query?: string) =>
+    searchNotes(String(query || ''))
+  )
+  ipcMain.handle('meeting:notes-open', (_event, id: string) => openNote(String(id || '')))
+  ipcMain.handle('meeting:notes-delete', (_event, id: string) => removeNote(String(id || '')))
+  ipcMain.handle('meeting:notes-export-txt', (event) => exportNotesTxt(event.sender))
+  ipcMain.handle('meeting:notes-summarize', (_event, id: string) => summarizeNote(String(id || '')))
+
   ipcMain.handle('snip:gain', () => {
     return getSnipGain()
   })
@@ -690,6 +815,10 @@ app.whenReady().then(() => {
     initTray()
   }
 
+  syncQuickAsk()
+  // Surface the main window so Rowe isn't "lost" behind other apps after restart.
+  showMainWindow()
+
   void migrateRag()
     .then(() => migrateUsers())
     .then(() => ensurePublicYellowPagesSeeded())
@@ -707,6 +836,9 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   quitting = true
   stopCompanion()
+  if (isMeetingActive()) {
+    stopMeeting()
+  }
   void disposeCursor()
   void closeRag()
 })

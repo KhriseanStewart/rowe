@@ -4,11 +4,11 @@ import { join } from 'path'
 
 let pool: Pool | undefined
 let migrated = false
+let migrating: Promise<void> | undefined
 let hasVector = false
 
 export function ragDatabaseUrl(): string {
-  const env = import.meta.env as { RAG_DATABASE_URL?: string }
-  return process.env.RAG_DATABASE_URL?.trim() || env.RAG_DATABASE_URL?.trim() || defaultUrl()
+  return process.env.RAG_DATABASE_URL?.trim() || defaultUrl()
 }
 
 export function getPool(): Pool {
@@ -25,10 +25,18 @@ export function vectorEnabled(): boolean {
   return hasVector
 }
 
-export async function migrateRag(): Promise<void> {
+export function migrateRag(): Promise<void> {
   if (migrated) {
-    return
+    return Promise.resolve()
   }
+  // Concurrent callers share one run; parallel DROP/ADD CONSTRAINT runs collide.
+  migrating ??= runRagMigration().finally(() => {
+    migrating = undefined
+  })
+  return migrating
+}
+
+async function runRagMigration(): Promise<void> {
   const db = getPool()
   try {
     await db.query('CREATE EXTENSION IF NOT EXISTS vector')
@@ -96,14 +104,20 @@ CREATE TABLE IF NOT EXISTS rag_index_runs (
 );
 `)
 
-  await db.query(`ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS chunks integer NOT NULL DEFAULT 0`)
-  await db.query(`ALTER TABLE rag_projects DROP CONSTRAINT IF EXISTS rag_projects_source_type_check`)
+  await db.query(
+    `ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS chunks integer NOT NULL DEFAULT 0`
+  )
+  await db.query(
+    `ALTER TABLE rag_projects DROP CONSTRAINT IF EXISTS rag_projects_source_type_check`
+  )
   await db.query(`
     ALTER TABLE rag_projects
       ADD CONSTRAINT rag_projects_source_type_check
       CHECK (source_type IN ('github', 'local', 'yellow_pages'))
   `)
-  await db.query(`ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'`)
+  await db.query(
+    `ALTER TABLE rag_projects ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'`
+  )
 
   if (hasVector) {
     await ensureVectorColumn(db)

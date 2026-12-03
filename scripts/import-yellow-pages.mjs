@@ -58,29 +58,32 @@ function parseCsv(text) {
   const lines = text.split(/\r?\n/).filter((line) => line.trim())
   if (lines.length < 2) return []
   const headers = splitCsvLine(lines[0]).map((h) => h.trim().toLowerCase())
-  return lines.slice(1).map((line) => {
-    const cols = splitCsvLine(line)
-    const row = {}
-    headers.forEach((header, index) => {
-      row[header] = (cols[index] || '').trim()
+  return lines
+    .slice(1)
+    .map((line) => {
+      const cols = splitCsvLine(line)
+      const row = {}
+      headers.forEach((header, index) => {
+        row[header] = (cols[index] || '').trim()
+      })
+      return {
+        title: row.title || row.name || row.business || '',
+        category: row.category || row.industry || '',
+        phone: row.phone || row.tel || '',
+        email: row.email || '',
+        website: row.website || row.url || '',
+        address: row.address || row.street || '',
+        city: row.city || '',
+        region: row.region || row.parish || row.state || '',
+        country: row.country || 'Jamaica',
+        tags: (row.tags || '')
+          .split(/[|,]/g)
+          .map((t) => t.trim())
+          .filter(Boolean),
+        body: row.body || row.description || row.notes || ''
+      }
     })
-    return {
-      title: row.title || row.name || row.business || '',
-      category: row.category || row.industry || '',
-      phone: row.phone || row.tel || '',
-      email: row.email || '',
-      website: row.website || row.url || '',
-      address: row.address || row.street || '',
-      city: row.city || '',
-      region: row.region || row.parish || row.state || '',
-      country: row.country || 'Jamaica',
-      tags: (row.tags || '')
-        .split(/[|,]/g)
-        .map((t) => t.trim())
-        .filter(Boolean),
-      body: row.body || row.description || row.notes || ''
-    }
-  }).filter((entry) => entry.title.length > 0)
+    .filter((entry) => entry.title.length > 0)
 }
 
 function formatEntry(entry) {
@@ -125,7 +128,10 @@ async function embedBatch(texts) {
   if (key) {
     attempts.push({
       key,
-      base: (process.env.RAG_OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '')
+      base: (process.env.RAG_OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(
+        /\/$/,
+        ''
+      )
     })
   }
   if (omniKey && !attempts.some((a) => a.key === omniKey)) {
@@ -172,8 +178,11 @@ async function main() {
   }
   console.log(`Importing ${entries.length} listings from ${csvPath}`)
 
-  await pool.query(`INSERT INTO users (id, email, name, session_count)
-    VALUES ($1, NULL, 'Rowe Public', 0) ON CONFLICT (id) DO NOTHING`, [PUBLIC])
+  await pool.query(
+    `INSERT INTO users (id, email, name, session_count)
+    VALUES ($1, NULL, 'Rowe Public', 0) ON CONFLICT (id) DO NOTHING`,
+    [PUBLIC]
+  )
 
   const projectId = randomUUID()
   const directoryId = randomUUID()
