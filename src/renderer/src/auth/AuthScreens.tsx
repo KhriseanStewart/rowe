@@ -1,14 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
-import {
-  createUserWithEmailAndPassword,
-  GithubAuthProvider,
-  signInWithCredential,
-  signInWithEmailAndPassword,
-  signOut
-} from 'firebase/auth'
 import RoweMark from '../components/RoweMark'
 import VoiceOrb from '../components/VoiceOrb'
-import { firebaseReady, getFirebaseAuth } from '../lib/firebase'
 import { trackEvent, trackPresence, trackSignIn } from './presence'
 import {
   getUserProfile,
@@ -18,7 +10,7 @@ import {
   type UserProfile
 } from './profile'
 import { getUserPlan, SELECTABLE_PLANS, saveUserPlan, type PlanId, type UserPlan } from './plan'
-import { useFirebaseUser } from './useFirebaseUser'
+import { useRoweUser } from './useRoweUser'
 
 type AuthStatus = {
   trayAsked: boolean
@@ -28,6 +20,7 @@ type AuthStatus = {
   cursor: boolean
   platform: string
   githubOAuth?: boolean
+  supabase?: boolean
 }
 
 type AuthScreensProps = {
@@ -51,7 +44,7 @@ function StartupSplash({ detail }: { detail: string }): React.JSX.Element {
 }
 
 export default function AuthScreens({ status, onStatus }: AuthScreensProps): React.JSX.Element {
-  const { user, loading: authLoading } = useFirebaseUser()
+  const { user, loading: authLoading } = useRoweUser()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -67,7 +60,8 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
   const [profileForm, setProfileForm] = useState<UserProfile>({ username: '', roles: [] })
   const [plan, setPlan] = useState<UserPlan | null>(null)
   const [planLoading, setPlanLoading] = useState(() => Boolean(user))
-  const ready = firebaseReady()
+  const ready = status == null || status.supabase !== false
+  const [notice, setNotice] = useState('')
 
   // When the signed-in user changes, clear the previous user's profile/plan and mark
   // loading (adjusted during render; the effect below only does the async work).
@@ -174,26 +168,27 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
   const signInEmail = (event: FormEvent): void => {
     event.preventDefault()
     void run(async () => {
-      const auth = getFirebaseAuth()
+      setNotice('')
       if (mode === 'signup') {
         if (password !== confirmPassword) {
           throw new Error('Passwords do not match.')
         }
-        await createUserWithEmailAndPassword(auth, email.trim(), password)
+        const created = await window.api.signUp({ email: email.trim(), password })
+        if (!created) {
+          setNotice('Check your email to confirm your account, then log in.')
+          setMode('signin')
+        }
       } else {
-        await signInWithEmailAndPassword(auth, email.trim(), password)
+        await window.api.signIn({ email: email.trim(), password })
       }
     })
   }
 
   const signInGithub = (): void => {
     void run(async () => {
-      const token = await window.api.connectGithubOAuth()
-      const next = await window.api.getAuthStatus()
-      onStatus(next)
-      if (ready && !user) {
-        await signInWithCredential(getFirebaseAuth(), GithubAuthProvider.credential(token))
-      } else if (user) {
+      const wasSignedIn = Boolean(user)
+      onStatus(await window.api.connectGithubOAuth())
+      if (wasSignedIn && user) {
         await trackEvent(user, 'connect_github', { method: 'oauth' })
       }
     })
@@ -224,10 +219,10 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
       <div className="ui-overlay">
         <div className="ui-card">
           <RoweMark />
-          <h2 className="ui-title">Firebase isn’t set up</h2>
+          <h2 className="ui-title">Supabase isn’t set up</h2>
           <p className="ui-copy">
-            Add your Firebase web config to <code>.env</code> as <code>VITE_FIREBASE_*</code> keys,
-            then restart Rowe.
+            Add <code>SUPABASE_URL</code> and <code>SUPABASE_PUBLISHABLE_KEY</code> to{' '}
+            <code>.env</code>, then restart Rowe.
           </p>
         </div>
       </div>
@@ -310,6 +305,7 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
                   />
                 </label>
               ) : null}
+              {notice ? <p className="ui-copy">{notice}</p> : null}
               {error ? <p className="ui-error">{error}</p> : null}
               <button type="submit" disabled={busy} className="ui-btn ui-btn-secondary">
                 {mode === 'signup' ? 'Create account' : 'Log in with email'}
@@ -547,7 +543,7 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
           <div className="flex items-start gap-3">
             <RoweMark className="size-10 shrink-0" />
             <div className="min-w-0">
-              <p className="ui-kicker">{user.email || user.displayName || 'Signed in'}</p>
+              <p className="ui-kicker">{user.email || user.name || 'Signed in'}</p>
               <h2 className="ui-title">Connect Rowe</h2>
               <p className="ui-copy">
                 Link GitHub for reference projects and Cursor for workspace edits.
@@ -689,8 +685,7 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
               type="button"
               className="ui-link self-center"
               onClick={() => {
-                void window.api.clearUserSession().catch(() => undefined)
-                void signOut(getFirebaseAuth())
+                void window.api.signOut().catch(() => undefined)
               }}
             >
               Log out
@@ -705,22 +700,23 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
 }
 
 function authErrorMessage(caught: unknown): string {
-  const code = typeof caught === 'object' && caught && 'code' in caught ? String(caught.code) : ''
-  if (code === 'auth/email-already-in-use') {
+  const message = caught instanceof Error ? caught.message : ''
+  // Errors from the main process arrive as "Error invoking remote method ...: Error: <message>".
+  const text = message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+  if (/already registered|already been registered/i.test(text)) {
     return 'That email already has an account. Log in instead.'
   }
-  if (
-    code === 'auth/invalid-credential' ||
-    code === 'auth/wrong-password' ||
-    code === 'auth/user-not-found'
-  ) {
+  if (/invalid login credentials/i.test(text)) {
     return 'Email or password is incorrect.'
   }
-  if (code === 'auth/weak-password') {
-    return 'Use a password with at least 6 characters.'
+  if (/email not confirmed/i.test(text)) {
+    return 'Confirm your email first. Check your inbox for the link.'
   }
-  if (code === 'auth/network-request-failed') {
-    return 'Could not reach Firebase. Check your connection and try again.'
+  if (/password should be at least/i.test(text)) {
+    return text
   }
-  return caught instanceof Error ? caught.message : 'Something went wrong'
+  if (/fetch failed|network/i.test(text)) {
+    return 'Could not reach Supabase. Check your connection and try again.'
+  }
+  return text || 'Something went wrong'
 }

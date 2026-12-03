@@ -198,7 +198,25 @@ type AuthStatus = {
   cursor: boolean
   platform: NodeJS.Platform
   githubOAuth?: boolean
+  supabase?: boolean
+  moppoo?: boolean
   ragConfigured?: boolean
+}
+
+type RoweUser = {
+  id: string
+  email?: string
+  name?: string
+  avatar?: string
+  provider?: string
+}
+
+type MoppooStatus = {
+  configured: boolean
+  url?: string
+  connected: boolean
+  workspaces?: Array<{ id: string; name: string; role: string }>
+  error?: string
 }
 
 type HistoryThread = {
@@ -295,7 +313,14 @@ declare global {
         askCount?: number
       }) => Promise<unknown>
       connectGithub: (token: string) => Promise<AuthStatus>
-      connectGithubOAuth: () => Promise<string>
+      connectGithubOAuth: () => Promise<AuthStatus>
+      getAuthUser: () => Promise<RoweUser | null>
+      signIn: (input: { email: string; password: string }) => Promise<RoweUser>
+      signUp: (input: { email: string; password: string }) => Promise<RoweUser | null>
+      resetPassword: (email: string) => Promise<void>
+      signOut: () => Promise<void>
+      onAuthUser: (listener: (user: RoweUser | null) => void) => () => void
+      getMoppooStatus: () => Promise<MoppooStatus>
       connectCursorKey: (apiKey: string) => Promise<AuthStatus>
       openGithubToken: () => Promise<void>
       openCursorDashboard: () => Promise<void>
@@ -409,13 +434,7 @@ declare global {
       getHistory: (id: string) => Promise<HistoryThread | undefined>
       createHistory: () => Promise<HistoryThread>
       deleteHistory: (id: string) => Promise<HistoryThread[]>
-      setUserSession: (input: {
-        uid: string
-        email?: string | null
-        name?: string | null
-        photo?: string | null
-      }) => Promise<unknown>
-      clearUserSession: () => Promise<void>
+      setUserSession: () => Promise<unknown>
       trackUserPresence: (extras?: {
         github?: string
         cursor?: boolean

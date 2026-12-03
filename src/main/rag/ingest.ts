@@ -1,12 +1,11 @@
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { extname, join, relative } from 'path'
-import { getPool, vectorEnabled } from './db'
+import { ragStore } from './db'
 import {
   embedTexts,
   embeddingModel,
   embeddingsConfigured,
-  toVectorLiteral,
   EmbeddingUnavailableError
 } from './embeddings'
 import { ragEvents } from './events'
@@ -38,6 +37,7 @@ const MAX_BYTES = 200_000
 const CHUNK_LINES = 48
 const CHUNK_OVERLAP = 8
 const EMBED_BATCH = 48
+const CHUNK_INSERT_BATCH = 200
 const EMBED_CONCURRENCY = 3
 const SECRET_PATTERNS = [
   /(api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*["']?[^\s"']{12,}/gi,
@@ -56,21 +56,21 @@ export type IndexResult = {
 
 export async function indexDirectory(projectId: string, root: string): Promise<IndexResult> {
   const collected = collectFiles(root)
-  const pool = getPool()
   const model = embeddingsConfigured() ? embeddingModel().id : 'none'
-  const runId = randomUUID()
-  await pool.query(
-    `INSERT INTO rag_index_runs (id, project_id, embedding_model, files_seen) VALUES ($1, $2, $3, $4)`,
-    [runId, projectId, model, collected.files.length]
-  )
+  const store = await ragStore()
+  const runId = await store.startIndexRun(projectId, model, collected.files.length)
 
-  const existing = await pool.query<{ id: string; path: string; content_hash: string }>(
-    `SELECT id, path, content_hash FROM rag_documents WHERE project_id = $1`,
-    [projectId]
+  const existingRows = await store.listDocuments(projectId)
+  const chunkCounts = new Map(
+    (await store.documentChunkCounts(projectId)).map((row) => [
+      row.document_id,
+      Number(row.chunks) || 0
+    ])
   )
-  const byPath = new Map(existing.rows.map((row) => [row.path, row]))
+  const byPath = new Map(existingRows.map((row) => [row.path, row]))
   const seenPaths = new Set<string>()
   const pendingEmbed: Array<{ id: string; content: string }> = []
+  const staleDocuments: string[] = []
 
   let files = 0
   let chunks = 0
@@ -97,56 +97,50 @@ export async function indexDirectory(projectId: string, root: string): Promise<I
     seenPaths.add(file.path)
     const prior = byPath.get(file.path)
     if (prior && prior.content_hash === hash) {
-      const count = await pool.query<{ count: string }>(
-        `SELECT count(*)::text AS count FROM rag_chunks WHERE document_id = $1`,
-        [prior.id]
-      )
       reused += 1
       files += 1
-      chunks += Number(count.rows[0]?.count || 0)
+      chunks += chunkCounts.get(prior.id) ?? 0
       emit('indexing')
       continue
     }
 
     if (prior) {
-      await pool.query(`DELETE FROM rag_documents WHERE id = $1`, [prior.id])
+      await store.deleteDocuments([prior.id])
     }
 
     const documentId = randomUUID()
-    await pool.query(
-      `INSERT INTO rag_documents (id, project_id, path, language, content_hash, byte_size, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, now())`,
-      [documentId, projectId, file.path, languageFrom(file.path), hash, Buffer.byteLength(body)]
-    )
-    const pieces = chunkText(body)
-    for (const piece of pieces) {
-      const chunkId = randomUUID()
-      await pool.query(
-        `INSERT INTO rag_chunks (id, document_id, project_id, chunk_index, start_line, end_line, symbol, content)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [
-          chunkId,
-          documentId,
-          projectId,
-          piece.index,
-          piece.start,
-          piece.end,
-          piece.symbol,
-          piece.content
-        ]
-      )
-      pendingEmbed.push({ id: chunkId, content: piece.content })
-      chunks += 1
+    await store.insertDocument({
+      id: documentId,
+      project_id: projectId,
+      path: file.path,
+      language: languageFrom(file.path),
+      content_hash: hash,
+      byte_size: Buffer.byteLength(body),
+      updated_at: new Date().toISOString()
+    })
+    const rows = chunkText(body).map((piece) => ({
+      id: randomUUID(),
+      document_id: documentId,
+      project_id: projectId,
+      chunk_index: piece.index,
+      start_line: piece.start,
+      end_line: piece.end,
+      symbol: piece.symbol,
+      content: piece.content
+    }))
+    for (let i = 0; i < rows.length; i += CHUNK_INSERT_BATCH) {
+      await store.insertChunks(rows.slice(i, i + CHUNK_INSERT_BATCH))
     }
+    for (const row of rows) pendingEmbed.push({ id: row.id, content: row.content })
+    chunks += rows.length
     files += 1
     if (files % 8 === 0 || files === collected.files.length) emit('indexing')
   }
 
-  for (const row of existing.rows) {
-    if (!seenPaths.has(row.path)) {
-      await pool.query(`DELETE FROM rag_documents WHERE id = $1`, [row.id])
-    }
+  for (const row of existingRows) {
+    if (!seenPaths.has(row.path)) staleDocuments.push(row.id)
   }
+  if (staleDocuments.length) await store.deleteDocuments(staleDocuments)
 
   if (embeddingsConfigured() && pendingEmbed.length) {
     try {
@@ -159,21 +153,15 @@ export async function indexDirectory(projectId: string, root: string): Promise<I
         await Promise.all(
           wave.map(async (batch) => {
             const vectors = await embedTexts(batch.map((item) => item.content.slice(0, 8000)))
-            for (let j = 0; j < batch.length; j += 1) {
+            const ids: string[] = []
+            const kept: number[][] = []
+            batch.forEach((item, j) => {
               const vector = vectors[j]
-              if (!vector) continue
-              if (vectorEnabled()) {
-                await pool.query(`UPDATE rag_chunks SET embedding = $2::vector WHERE id = $1`, [
-                  batch[j].id,
-                  toVectorLiteral(vector)
-                ])
-              } else {
-                await pool.query(`UPDATE rag_chunks SET embedding = $2::jsonb WHERE id = $1`, [
-                  batch[j].id,
-                  JSON.stringify(vector)
-                ])
-              }
-            }
+              if (!vector) return
+              ids.push(item.id)
+              kept.push(vector)
+            })
+            if (ids.length) await store.setChunkEmbeddings(ids, kept)
           })
         )
         emit('indexing')
@@ -188,10 +176,7 @@ export async function indexDirectory(projectId: string, root: string): Promise<I
     }
   }
 
-  await pool.query(
-    `UPDATE rag_index_runs SET files_seen = $2, chunks_written = $3, finished_at = now() WHERE id = $1`,
-    [runId, files, chunks]
-  )
+  await store.finishIndexRun(runId, files, chunks)
   emit('ready')
   return { files, chunks, reused, skipped: collected.skipped }
 }

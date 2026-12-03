@@ -1,6 +1,7 @@
-import { getPool, migrateRag, vectorEnabled } from './db'
-import { embedQuery, toVectorLiteral } from './embeddings'
-import { ragOwnerId } from '../users'
+import { ragStore } from './db'
+import { embedQuery } from './embeddings'
+import type { ProjectFileRow, SearchHit } from './store/types'
+import { requireActiveUserId } from '../users'
 
 export type RetrievedChunk = {
   id: string
@@ -18,6 +19,27 @@ export type RetrievedChunk = {
 type HitRow = RetrievedChunk & {
   documentId: string
   chunkIndex: number
+}
+
+function toHit(row: SearchHit): HitRow {
+  return {
+    id: row.id,
+    documentId: row.document_id,
+    chunkIndex: row.chunk_index,
+    projectId: row.project_id,
+    projectName: row.project_name,
+    path: row.path,
+    language: row.language,
+    symbol: row.symbol,
+    startLine: row.start_line,
+    endLine: row.end_line,
+    content: row.content,
+    score: Number(row.score) || 0
+  }
+}
+
+async function projectFiles(projectIds: string[]): Promise<ProjectFileRow[]> {
+  return (await ragStore()).projectFiles(projectIds)
 }
 
 const STOPWORDS = new Set([
@@ -114,33 +136,19 @@ const LINE_RE = /\b(?:line|lines|l)\s*[:#]?\s*(\d+)(?:\s*[-–]\s*(\d+))?\b|:(\d
 const IDENT_RE =
   /\b[A-Z][A-Za-z0-9]{2,}\b|\b[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+\b|\b[a-z][a-z0-9_]{3,}\b/g
 
-export async function projectCatalog(
-  projectIds: string[],
-  ownerId = ragOwnerId()
-): Promise<string> {
-  await migrateRag()
-  const result = await getPool().query<{
-    name: string
-    source_type: string
-    files: number
-    path: string
-  }>(
-    `SELECT p.name, p.source_type, p.files, d.path
-       FROM rag_projects p
-       LEFT JOIN rag_documents d ON d.project_id = p.id
-      WHERE (p.owner_id = $1 OR p.owner_id = 'public') AND p.selected = true AND p.id = ANY($2::uuid[])
-      ORDER BY p.name, d.path`,
-    [ownerId, projectIds]
-  )
+export async function projectCatalog(projectIds: string[]): Promise<string> {
+  requireActiveUserId()
+  if (!projectIds.length) return ''
+  const rows = await projectFiles(projectIds)
   const projects = new Map<string, { source: string; files: number; paths: string[] }>()
-  for (const row of result.rows) {
-    const current = projects.get(row.name) ?? {
+  for (const row of rows) {
+    const current = projects.get(row.project_name) ?? {
       source: row.source_type,
       files: row.files,
       paths: []
     }
     if (row.path) current.paths.push(row.path)
-    projects.set(row.name, current)
+    projects.set(row.project_name, current)
   }
   return [...projects.entries()]
     .map(([name, project]) => {
@@ -152,29 +160,15 @@ export async function projectCatalog(
 }
 
 /** First-pass brief: folder trees + package/manifest snippets from selected projects. */
-export async function projectReferenceBrief(
-  projectIds: string[],
-  ownerId = ragOwnerId()
-): Promise<string> {
+export async function projectReferenceBrief(projectIds: string[]): Promise<string> {
   if (!projectIds.length) return ''
-  const catalog = await projectCatalog(projectIds, ownerId)
-  const manifests = await getPool().query<{
-    projectName: string
-    path: string
-    content: string
-  }>(
-    `SELECT p.name AS "projectName", d.path, c.content
-       FROM rag_chunks c
-       JOIN rag_documents d ON d.id = c.document_id
-       JOIN rag_projects p ON p.id = c.project_id
-      WHERE (p.owner_id = $1 OR p.owner_id = 'public') AND p.selected = true AND c.project_id = ANY($2::uuid[])
-        AND c.chunk_index = 0
-        AND d.path ~* '(^|/)(package\\.json|package-lock\\.json|pnpm-lock\\.yaml|yarn\\.lock|requirements\\.txt|pyproject\\.toml|Cargo\\.toml|go\\.mod|composer\\.json|Gemfile|Podfile|pubspec\\.yaml)$'
-      ORDER BY p.name, d.path
-      LIMIT 24`,
-    [ownerId, projectIds]
-  )
-  const packageBlock = manifests.rows
+  const catalog = await projectCatalog(projectIds)
+  const manifests = (await (await ragStore()).projectManifests(projectIds)).map((row) => ({
+    projectName: row.project_name,
+    path: row.path,
+    content: row.content
+  }))
+  const packageBlock = manifests
     .map((row) => {
       const body = row.content.trim().slice(0, 1800)
       return `<manifest project="${row.projectName}" path="${row.path}">\n${body}\n</manifest>`
@@ -192,27 +186,24 @@ export async function projectReferenceBrief(
 export async function searchRag(input: {
   question: string
   projectIds: string[]
-  ownerId?: string
   limit?: number
 }): Promise<RetrievedChunk[]> {
-  await migrateRag()
+  requireActiveUserId()
   if (!input.question.trim() || !input.projectIds.length) {
     return []
   }
 
-  const ownerId = input.ownerId || ragOwnerId()
   const limit = Math.min(input.limit || 12, 20)
   const names = await projectNames(input.projectIds)
   const hints = parseQuestion(input.question, names)
-  const lexical = await keywordSearch(input.projectIds, ownerId, hints, 40)
+  const lexical = await keywordSearch(input.projectIds, hints, 40)
   const byPath = hints.paths.length
-    ? await pathSearch(input.projectIds, ownerId, hints.paths, hints.lineStart, hints.lineEnd, 20)
+    ? await pathSearch(input.projectIds, hints.paths, hints.lineStart, hints.lineEnd, 20)
     : []
-  const vector = await vectorSearch(input.question, input.projectIds, ownerId, 40)
+  const vector = await vectorSearch(input.question, input.projectIds, 40)
   const fused = reciprocalRankFusion([lexical, byPath, vector], 60)
   const expanded = await expandNeighbors(
     fused.filter((hit) => Number(hit.score) >= 0.4).slice(0, 6),
-    ownerId,
     input.projectIds
   )
   const ranked = diversifyByProject(
@@ -221,7 +212,7 @@ export async function searchRag(input: {
   )
 
   if (OVERVIEW.test(input.question)) {
-    const overview = await overviewSearch(input.projectIds, ownerId, limit)
+    const overview = await overviewSearch(input.projectIds, limit)
     return decorate(dedupeHits([...ranked, ...overview]).slice(0, limit))
   }
 
@@ -286,11 +277,7 @@ function parseQuestion(
 }
 
 async function projectNames(projectIds: string[]): Promise<string[]> {
-  const result = await getPool().query<{ name: string }>(
-    `SELECT name FROM rag_projects WHERE id = ANY($1::uuid[])`,
-    [projectIds]
-  )
-  return result.rows.map((row) => row.name)
+  return (await ragStore()).projectNames(projectIds)
 }
 
 function expandStem(token: string): string[] {
@@ -308,7 +295,6 @@ function expandStem(token: string): string[] {
 
 async function keywordSearch(
   projectIds: string[],
-  ownerId: string,
   hints: ReturnType<typeof parseQuestion>,
   limit: number
 ): Promise<HitRow[]> {
@@ -318,55 +304,27 @@ async function keywordSearch(
     (word) => `%${word}%`
   )
   const pathLike = hints.paths.map((path) => `%${path}%`)
-  const result = await getPool().query<HitRow>(
-    `SELECT c.id, c.document_id AS "documentId", c.chunk_index AS "chunkIndex",
-            c.project_id AS "projectId", p.name AS "projectName", d.path, d.language,
-            c.symbol, c.start_line AS "startLine", c.end_line AS "endLine", c.content,
-            (
-              CASE WHEN $1 <> '' AND c.content_tsv @@ to_tsquery('simple', $1)
-                   THEN ts_rank_cd(c.content_tsv, to_tsquery('simple', $1)) * 2 ELSE 0 END
-              + CASE WHEN d.path ILIKE ANY($5::text[]) THEN 1.6 ELSE 0 END
-              + CASE WHEN cardinality($6::text[]) > 0 AND d.path ILIKE ANY($6::text[]) THEN 2.4 ELSE 0 END
-              + CASE WHEN cardinality($7::text[]) > 0 AND c.symbol ILIKE ANY($7::text[]) THEN 2.2 ELSE 0 END
-              + CASE WHEN c.content ILIKE ANY($5::text[]) THEN 0.4 ELSE 0 END
-              + CASE WHEN $8::int IS NOT NULL AND c.start_line <= $9 AND c.end_line >= $8 THEN 3 ELSE 0 END
-            ) AS score
-       FROM rag_chunks c
-       JOIN rag_documents d ON d.id = c.document_id
-       JOIN rag_projects p ON p.id = c.project_id
-      WHERE (p.owner_id = $2 OR p.owner_id = 'public') AND p.selected = true AND c.project_id = ANY($3::uuid[])
-        AND d.path !~* '(^|/)(package-lock\\.json|.+\\.lock)$'
-        AND (
-          ($1 <> '' AND c.content_tsv @@ to_tsquery('simple', $1))
-          OR d.path ILIKE ANY($5::text[])
-          OR (cardinality($6::text[]) > 0 AND d.path ILIKE ANY($6::text[]))
-          OR (cardinality($7::text[]) > 0 AND c.symbol ILIKE ANY($7::text[]))
-          OR c.content ILIKE ANY($5::text[])
-        )
-      ORDER BY score DESC, c.chunk_index, c.id
-      LIMIT $4`,
-    [
-      tsquery,
-      ownerId,
-      projectIds,
-      limit,
-      like.length ? like : ['%___none___%'],
-      pathLike,
-      hints.symbols,
-      hints.lineStart,
-      hints.lineEnd ?? hints.lineStart
-    ]
-  )
-  return result.rows
+  const rows = await (
+    await ragStore()
+  ).searchKeyword({
+    tsquery,
+    terms: hints.keywords,
+    projectIds,
+    limit,
+    like: like.length ? like : ['%___none___%'],
+    pathLike,
+    symbols: hints.symbols,
+    lineStart: hints.lineStart,
+    lineEnd: hints.lineEnd ?? hints.lineStart
+  })
+  return rows.map(toHit)
 }
 
 async function vectorSearch(
   question: string,
   projectIds: string[],
-  ownerId: string,
   limit: number
 ): Promise<HitRow[]> {
-  if (!vectorEnabled()) return []
   let query: number[] | null = null
   try {
     query = await embedQuery(question)
@@ -375,56 +333,27 @@ async function vectorSearch(
   }
   if (!query?.length) return []
 
-  const result = await getPool().query<HitRow>(
-    `SELECT c.id, c.document_id AS "documentId", c.chunk_index AS "chunkIndex",
-            c.project_id AS "projectId", p.name AS "projectName", d.path, d.language,
-            c.symbol, c.start_line AS "startLine", c.end_line AS "endLine", c.content,
-            (1 - (c.embedding <=> $1::vector)) AS score
-       FROM rag_chunks c
-       JOIN rag_documents d ON d.id = c.document_id
-       JOIN rag_projects p ON p.id = c.project_id
-      WHERE (p.owner_id = $2 OR p.owner_id = 'public') AND p.selected = true AND c.project_id = ANY($3::uuid[])
-        AND c.embedding IS NOT NULL
-        AND d.path !~* '(^|/)(package-lock\\.json|.+\\.lock)$'
-      ORDER BY c.embedding <=> $1::vector
-      LIMIT $4`,
-    [toVectorLiteral(query), ownerId, projectIds, limit]
-  )
-  return result.rows
+  return (await (await ragStore()).searchVector(query, projectIds, limit)).map(toHit)
 }
 
 async function pathSearch(
   projectIds: string[],
-  ownerId: string,
   paths: string[],
   lineStart: number | null,
   lineEnd: number | null,
   limit: number
 ): Promise<HitRow[]> {
-  const result = await getPool().query<HitRow>(
-    `SELECT c.id, c.document_id AS "documentId", c.chunk_index AS "chunkIndex",
-            c.project_id AS "projectId", p.name AS "projectName", d.path, d.language,
-            c.symbol, c.start_line AS "startLine", c.end_line AS "endLine", c.content,
-            CASE WHEN $4::int IS NOT NULL AND c.start_line <= $5 AND c.end_line >= $4 THEN 4 ELSE 1.8 END AS score
-       FROM rag_chunks c
-       JOIN rag_documents d ON d.id = c.document_id
-       JOIN rag_projects p ON p.id = c.project_id
-      WHERE (p.owner_id = $1 OR p.owner_id = 'public') AND p.selected = true AND c.project_id = ANY($2::uuid[])
-        AND (d.path ILIKE ANY($3::text[]) OR d.path ILIKE ANY($6::text[]))
-        AND ($4::int IS NULL OR (c.start_line <= $5 AND c.end_line >= $4))
-      ORDER BY score DESC, c.chunk_index
-      LIMIT $7`,
-    [
-      ownerId,
-      projectIds,
-      paths.map((path) => `%${path}%`),
-      lineStart,
-      lineEnd ?? lineStart,
-      paths.map((path) => `%${fileName(path)}%`),
-      limit
-    ]
-  )
-  return result.rows
+  const rows = await (
+    await ragStore()
+  ).searchPaths({
+    projectIds,
+    paths: paths.map((path) => `%${path}%`),
+    names: paths.map((path) => `%${fileName(path)}%`),
+    limit,
+    lineStart,
+    lineEnd: lineEnd ?? lineStart
+  })
+  return rows.map(toHit)
 }
 
 export function reciprocalRankFusion(lists: HitRow[][], k = 60): HitRow[] {
@@ -512,55 +441,29 @@ function extOf(path: string): string {
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : ''
 }
 
-async function expandNeighbors(
-  hits: HitRow[],
-  ownerId: string,
-  projectIds: string[]
-): Promise<HitRow[]> {
+async function expandNeighbors(hits: HitRow[], projectIds: string[]): Promise<HitRow[]> {
   if (!hits.length) return []
-  const keys = hits.slice(0, 10).map((hit) => ({
-    documentId: hit.documentId,
-    from: Math.max(0, hit.chunkIndex - 1),
-    to: hit.chunkIndex + 1
-  }))
-  const neighbors = await getPool().query<HitRow>(
-    `SELECT c.id, c.document_id AS "documentId", c.chunk_index AS "chunkIndex",
-            c.project_id AS "projectId", p.name AS "projectName", d.path, d.language,
-            c.symbol, c.start_line AS "startLine", c.end_line AS "endLine", c.content,
-            0.35 AS score
-       FROM rag_chunks c
-       JOIN rag_documents d ON d.id = c.document_id
-       JOIN rag_projects p ON p.id = c.project_id
-      WHERE (p.owner_id = $1 OR p.owner_id = 'public') AND p.selected = true AND c.project_id = ANY($2::uuid[])
-        AND (${keys
-          .map(
-            (_, index) =>
-              `(c.document_id = $${index * 3 + 3}::uuid AND c.chunk_index BETWEEN $${index * 3 + 4} AND $${index * 3 + 5})`
-          )
-          .join(' OR ')})`,
-    [ownerId, projectIds, ...keys.flatMap((key) => [key.documentId, key.from, key.to])]
-  )
-  return dedupeHits([...hits, ...neighbors.rows])
+  const keys = hits.slice(0, 10)
+  const neighbors = (
+    await (
+      await ragStore()
+    ).chunkNeighbors({
+      projectIds,
+      documentIds: keys.map((hit) => hit.documentId),
+      from: keys.map((hit) => Math.max(0, hit.chunkIndex - 1)),
+      to: keys.map((hit) => hit.chunkIndex + 1)
+    })
+  ).map(toHit)
+  return dedupeHits([...hits, ...neighbors])
 }
 
-async function overviewSearch(
-  projectIds: string[],
-  ownerId: string,
-  limit: number
-): Promise<HitRow[]> {
-  const files = await getPool().query<{ id: string; name: string; path: string }>(
-    `SELECT p.id, p.name, d.path
-       FROM rag_documents d
-       JOIN rag_projects p ON p.id = d.project_id
-      WHERE (p.owner_id = $1 OR p.owner_id = 'public') AND p.selected = true AND p.id = ANY($2::uuid[])
-      ORDER BY p.name, d.path`,
-    [ownerId, projectIds]
-  )
+async function overviewSearch(projectIds: string[], limit: number): Promise<HitRow[]> {
+  const files = await projectFiles(projectIds)
   const trees = new Map<string, { name: string; paths: string[] }>()
-  for (const row of files.rows) {
-    const current = trees.get(row.id) ?? { name: row.name, paths: [] }
-    current.paths.push(row.path)
-    trees.set(row.id, current)
+  for (const row of files) {
+    const current = trees.get(row.project_id) ?? { name: row.project_name, paths: [] }
+    if (row.path) current.paths.push(row.path)
+    trees.set(row.project_id, current)
   }
 
   const listing: HitRow[] = [...trees.entries()].map(([projectId, project]) => ({
@@ -580,25 +483,9 @@ async function overviewSearch(
     score: 0.8
   }))
 
-  const readme = await getPool().query<HitRow>(
-    `SELECT c.id, c.document_id AS "documentId", c.chunk_index AS "chunkIndex",
-            c.project_id AS "projectId", p.name AS "projectName", d.path, d.language,
-            c.symbol, c.start_line AS "startLine", c.end_line AS "endLine", c.content,
-            1.2 AS score
-       FROM rag_chunks c
-       JOIN rag_documents d ON d.id = c.document_id
-       JOIN rag_projects p ON p.id = c.project_id
-      WHERE (p.owner_id = $1 OR p.owner_id = 'public') AND p.selected = true AND c.project_id = ANY($2::uuid[])
-        AND (
-          d.path ~* '(^|/)readme(\\.(md|txt|rst))?$'
-          OR d.path ~* '(^|/)package\\.json$'
-        )
-        AND c.chunk_index = 0
-      ORDER BY p.name, d.path`,
-    [ownerId, projectIds]
-  )
+  const readme = (await (await ragStore()).projectIntros(projectIds)).map(toHit)
 
-  return [...readme.rows, ...listing].slice(0, limit)
+  return [...readme, ...listing].slice(0, limit)
 }
 
 function decorate(chunks: HitRow[]): RetrievedChunk[] {

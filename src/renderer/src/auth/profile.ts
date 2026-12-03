@@ -1,4 +1,4 @@
-import type { User } from 'firebase/auth'
+import type { RoweUser as User } from './useRoweUser'
 
 export const PROFILE_ROLES = [
   'Developer',

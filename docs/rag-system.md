@@ -1,5 +1,7 @@
 # Project-reference RAG for Rowe
 
+> **Note:** the library now lives in whichever database `ROWE_DATABASE` selects: the `rowe` schema of the shared Supabase project (default), your own Postgres, or a local SQLite file. The schema, policies and search functions are in `supabase/migrations`, and the backends are in `src/main/rag/store/`; setup is in [supabase.md](supabase.md). The design below still describes how retrieval works.
+
 This document describes a practical RAG (retrieval-augmented generation) system for Rowe/System AI. A user can add GitHub repositories or local project folders, index them into local PostgreSQL, and ask questions such as:
 
 > “How do these projects handle authentication? Show the approach that best fits my current codebase.”

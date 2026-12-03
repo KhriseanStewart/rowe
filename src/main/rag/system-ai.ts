@@ -11,6 +11,8 @@ import {
   type FsToolResult
 } from '../fs-tools'
 import { reportAgentProgress } from '../agent-progress'
+import { listMoppooTools, moppooConfigured, moppooToolPolicy } from '../moppoo'
+import { getActiveUserId } from '../users'
 
 export type ChatTurn = {
   role: 'user' | 'assistant'
@@ -37,6 +39,18 @@ type RagAnswerInput = {
   /** Run local filesystem CRUD tool loop when the model emits rowe-tool fences. */
   enableFsTools?: boolean
   sender?: Electron.WebContents
+  /** Filled in by the tool loop when the person is linked to Moppoo. */
+  moppooPolicy?: string
+}
+
+/** Moppoo tool instructions, or nothing when Moppoo is not set up or not reachable. */
+async function loadMoppooPolicy(): Promise<string> {
+  if (!moppooConfigured() || !getActiveUserId()) return ''
+  try {
+    return moppooToolPolicy(await listMoppooTools())
+  } catch {
+    return ''
+  }
 }
 
 /** Keep recent user/assistant turns within a turn + char budget. */
@@ -70,8 +84,19 @@ function retrievalQuestion(question: string, history: ChatTurn[]): string {
 
 export type CompressionPolicy = 'safe' | 'off'
 
-type Gateway = {
-  name: 'OmniRoute' | 'OpenRouter'
+export type GatewayName = 'Claude' | 'OpenAI' | 'OmniRoute' | 'OpenRouter' | 'Custom'
+
+export type ChatMessage = {
+  role: 'system' | 'user' | 'assistant'
+  content:
+    | string
+    | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>
+}
+
+export type Gateway = {
+  name: GatewayName
+  /** Wire format: OpenAI-compatible chat completions, or the Anthropic Messages API (SDK). */
+  kind: 'openai' | 'anthropic'
   url: string
   key: string
   model: string
@@ -230,6 +255,9 @@ async function runWithOptionalFsTools(
   }
 ): Promise<{ text: string; usage?: LlmUsage; toolResults: FsToolResult[] }> {
   const enableTools = input.enableFsTools !== false
+  if (enableTools && input.moppooPolicy === undefined) {
+    input = { ...input, moppooPolicy: await loadMoppooPolicy() }
+  }
   const preferHints = input.preferHints || []
   const toolResults: FsToolResult[] = []
   let usage: LlmUsage | undefined
@@ -430,7 +458,7 @@ export function ragIsConfigured(): boolean {
 }
 
 export function compressionPolicy(input: {
-  gateway: 'OmniRoute' | 'OpenRouter'
+  gateway: GatewayName
   containsCode?: boolean
   containsJson?: boolean
   isRagContext?: boolean
@@ -446,9 +474,8 @@ export function compressionPolicy(input: {
     if (configured === 'safe' || configured === 'off') return configured
     return 'safe'
   }
-  const configured = env('RAG_COMPRESSION')
-  if (configured === 'safe' || configured === 'off') return configured
-  return 'safe'
+  // Direct providers (Claude, OpenAI, custom) have no server-side compressor.
+  return 'off'
 }
 
 export async function checkGatewayHealth(gateway: Gateway): Promise<boolean> {
@@ -468,16 +495,30 @@ export async function checkGatewayHealth(gateway: Gateway): Promise<boolean> {
   }
 }
 
+/** Provider ids accepted by AI_PROVIDER (and the older RAG_AI_GATEWAY). */
+const PROVIDER_IDS: Record<string, GatewayName> = {
+  claude: 'Claude',
+  anthropic: 'Claude',
+  openai: 'OpenAI',
+  omniroute: 'OmniRoute',
+  openrouter: 'OpenRouter',
+  custom: 'Custom'
+}
+
+export function preferredProvider(): GatewayName | undefined {
+  const raw = (env('AI_PROVIDER') || env('RAG_AI_GATEWAY') || '').toLowerCase()
+  return PROVIDER_IDS[raw]
+}
+
 async function orderedGateways(): Promise<Gateway[]> {
-  const preferred = env('RAG_AI_GATEWAY')
+  const preferred = preferredProvider()
   const all = gateways()
-  const ordered =
-    preferred === 'openrouter'
-      ? [
-          ...all.filter((item) => item.name === 'OpenRouter'),
-          ...all.filter((item) => item.name !== 'OpenRouter')
-        ]
-      : all
+  const ordered = preferred
+    ? [
+        ...all.filter((item) => item.name === preferred),
+        ...all.filter((item) => item.name !== preferred)
+      ]
+    : all
   const healthy: Gateway[] = []
   for (const gateway of ordered) {
     if (gateway.name === 'OmniRoute') {
@@ -500,34 +541,82 @@ async function orderedGateways(): Promise<Gateway[]> {
   return healthy.length ? healthy : ordered.filter((item) => item.name !== 'OmniRoute')
 }
 
-function gateways(): Gateway[] {
-  const openModel = env('OPENROUTER_CHAT_MODEL') || env('RAG_CHAT_MODEL') || 'openrouter/free'
-  const omniModel = env('RAG_CHAT_MODEL') || env('OPENROUTER_CHAT_MODEL') || 'openai/gpt-4o-mini'
+export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5'
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
+
+/**
+ * Every provider that has credentials in the environment, in default order:
+ * Claude, OpenAI, OmniRoute, OpenRouter, then a custom OpenAI-compatible endpoint.
+ * AI_PROVIDER moves one of them to the front; the rest stay as fallbacks.
+ */
+export function gateways(): Gateway[] {
+  const result: Gateway[] = []
+  const anthropicKey = env('ANTHROPIC_API_KEY')
+  if (anthropicKey) {
+    result.push({
+      name: 'Claude',
+      kind: 'anthropic',
+      url: env('ANTHROPIC_BASE_URL') || '',
+      key: anthropicKey,
+      model: env('ANTHROPIC_MODEL') || DEFAULT_CLAUDE_MODEL
+    })
+  }
+  const openaiKey = env('OPENAI_API_KEY')
+  if (openaiKey) {
+    result.push({
+      name: 'OpenAI',
+      kind: 'openai',
+      url: completionUrl(env('OPENAI_BASE_URL') || 'https://api.openai.com/v1'),
+      key: openaiKey,
+      model: env('OPENAI_CHAT_MODEL') || DEFAULT_OPENAI_MODEL
+    })
+  }
   const omniUrl = env('RAG_OMNIROUTE_BASE_URL')
   const omniKey = env('RAG_OMNIROUTE_API_KEY')
-  const openKey = env('OPENROUTER_API_KEY')
-  const openUrl = env('RAG_OPENROUTER_BASE_URL') || 'https://openrouter.ai/api/v1'
-  const result: Gateway[] = []
   if (omniUrl && omniKey) {
     const base = omniUrl.replace(/\/$/, '').replace(/\/v1$/, '')
     result.push({
       name: 'OmniRoute',
+      kind: 'openai',
       url: `${base}/v1/chat/completions`,
       key: omniKey,
-      model: omniModel,
+      model: env('RAG_CHAT_MODEL') || env('OPENROUTER_CHAT_MODEL') || 'openai/gpt-4o-mini',
       healthUrl: `${base}/v1/models`
     })
   }
+  const openKey = env('OPENROUTER_API_KEY')
   if (openKey) {
     result.push({
       name: 'OpenRouter',
-      url: completionUrl(openUrl),
+      kind: 'openai',
+      url: completionUrl(env('RAG_OPENROUTER_BASE_URL') || 'https://openrouter.ai/api/v1'),
       key: openKey,
-      model: openModel,
+      model: env('OPENROUTER_CHAT_MODEL') || env('RAG_CHAT_MODEL') || 'openrouter/free',
       headers: { 'HTTP-Referer': 'https://rowe.local', 'X-Title': 'Rowe' }
     })
   }
+  const customUrl = env('AI_BASE_URL')
+  const customModel = env('AI_MODEL')
+  if (customUrl && customModel) {
+    // Any OpenAI-compatible server (Ollama, LM Studio, vLLM, Groq, Together...).
+    // The key is optional because local servers usually do not need one.
+    result.push({
+      name: 'Custom',
+      kind: 'openai',
+      url: completionUrl(customUrl),
+      key: env('AI_API_KEY') || '',
+      model: customModel
+    })
+  }
   return result
+}
+
+/** Name and model of the provider Rowe will try first, for the settings screen. */
+export function activeProvider(): { name: GatewayName; model: string } | null {
+  const all = gateways()
+  const preferred = preferredProvider()
+  const first = all.find((item) => item.name === preferred) || all[0]
+  return first ? { name: first.name, model: first.model } : null
 }
 
 async function streamGateway(
@@ -633,6 +722,7 @@ async function streamGateway(
           DOCUMENT_AGENT_POLICY,
           buildEditPolicy(),
           input.enableFsTools === false ? '' : FS_TOOL_POLICY,
+          input.enableFsTools === false ? '' : input.moppooPolicy || '',
           'Never reproduce secrets or private credentials.',
           'Never emit meta lines like "Response Safety", "User Safety", or policy classifications in the reply or tool trail.',
           'Never ask the user to run ls, Get-ChildItem, find, tree, or paste directory listings. When a local workspace inventory or granted-folder scan is in context, treat it as authoritative for what exists on disk. If more folders are needed, the app requests access — do not invent shell commands for the user.',
@@ -683,12 +773,13 @@ export async function streamQuickAnswer(input: {
   }
   const list = quickGatewayCache.list
   if (!list.length) {
-    throw new Error('No AI gateway configured. Add OPENROUTER_API_KEY (or OmniRoute) in .env.')
+    throw new Error(NO_PROVIDER_MESSAGE)
   }
+  // A model id only makes sense for one provider, so the override applies to the first one.
   const modelOverride = input.modelEnv ? env(input.modelEnv) : undefined
   let lastError: unknown
-  for (const base of list) {
-    const gateway = modelOverride ? { ...base, model: modelOverride } : base
+  for (const [index, base] of list.entries()) {
+    const gateway = modelOverride && index === 0 ? { ...base, model: modelOverride } : base
     let streamed = false
     try {
       const result = await streamCompletion(
@@ -713,28 +804,40 @@ export async function streamQuickAnswer(input: {
   throw lastError instanceof Error ? lastError : new Error('All AI gateways failed.')
 }
 
+export const NO_PROVIDER_MESSAGE =
+  'No AI provider configured. Add ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY (or a custom AI_BASE_URL) in .env.'
+
 async function streamCompletion(
   gateway: Gateway,
-  messages: unknown[],
+  messages: ChatMessage[],
   onDelta: (chunk: string) => void,
   options: { maxTokens?: number } = {}
 ): Promise<{ text: string; usage?: LlmUsage }> {
+  if (gateway.kind === 'anthropic') {
+    const { streamClaude } = await import('./anthropic')
+    return streamClaude(gateway, messages, onDelta, options)
+  }
   let response: Response
   try {
     response = await fetch(gateway.url, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${gateway.key}`,
+        ...(gateway.key ? { Authorization: `Bearer ${gateway.key}` } : {}),
         'Content-Type': 'application/json',
         ...gateway.headers
       },
       body: JSON.stringify({
         model: gateway.model,
         stream: true,
-        temperature: 0.1,
+        // OpenAI's reasoning models reject temperature and the old max_tokens name.
+        ...(gateway.name === 'OpenAI' ? {} : { temperature: 0.1 }),
         messages,
         stream_options: { include_usage: true },
-        ...(options.maxTokens ? { max_tokens: options.maxTokens } : {})
+        ...(options.maxTokens
+          ? gateway.name === 'OpenAI'
+            ? { max_completion_tokens: options.maxTokens }
+            : { max_tokens: options.maxTokens }
+          : {})
       })
     })
   } catch (error) {
@@ -796,7 +899,7 @@ async function streamCompletion(
   return { text, usage }
 }
 
-function estimateCostUsd(promptTokens: number, completionTokens: number): number {
+export function estimateCostUsd(promptTokens: number, completionTokens: number): number {
   // Conservative blended estimate for testing when providers omit cost.
   return ((promptTokens + completionTokens) / 1_000_000) * 0.5
 }
@@ -805,12 +908,29 @@ function completionUrl(base: string): string {
   return `${base.replace(/\/$/, '').replace(/\/v1$/, '')}/v1/chat/completions`
 }
 
-function gatewayError(gateway: Gateway, status: number, detail: string): string {
+const KEY_ENV: Record<GatewayName, string> = {
+  Claude: 'ANTHROPIC_API_KEY',
+  OpenAI: 'OPENAI_API_KEY',
+  OmniRoute: 'RAG_OMNIROUTE_API_KEY',
+  OpenRouter: 'OPENROUTER_API_KEY',
+  Custom: 'AI_API_KEY'
+}
+
+export function gatewayError(
+  gateway: Pick<Gateway, 'name' | 'model'>,
+  status: number,
+  detail: string
+): string {
   if (status === 402) {
-    return `${gateway.name} needs credits for model "${gateway.model}". Set OPENROUTER_CHAT_MODEL to a free model (for example openrouter/free) or add credits at openrouter.ai/settings/credits.`
+    return gateway.name === 'OpenRouter'
+      ? `OpenRouter needs credits for model "${gateway.model}". Set OPENROUTER_CHAT_MODEL to a free model (for example openrouter/free) or add credits at openrouter.ai/settings/credits.`
+      : `${gateway.name} needs credits for model "${gateway.model}". Add credits with the provider or switch AI_PROVIDER.`
   }
-  if (status === 401) {
-    return `${gateway.name} rejected the API key. Check OPENROUTER_API_KEY / RAG_OMNIROUTE_API_KEY.`
+  if (status === 401 || status === 403) {
+    return `${gateway.name} rejected the API key. Check ${KEY_ENV[gateway.name]}.`
+  }
+  if (status === 404) {
+    return `${gateway.name} does not know model "${gateway.model}". Check the model name in .env.`
   }
   if (status === 429) {
     return `${gateway.name} rate-limited model "${gateway.model}". Try again in a moment or switch models.`

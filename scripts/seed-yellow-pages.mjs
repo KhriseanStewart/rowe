@@ -1,6 +1,6 @@
 /**
  * Seed public Yellow Pages into Postgres + pgvector (sample until a full dump is imported).
- * Usage: bun scripts/seed-yellow-pages.mjs
+ * Usage: SUPABASE_DB_URL=... node scripts/seed-yellow-pages.mjs
  */
 import { readFileSync } from 'fs'
 import { dirname, join } from 'path'
@@ -21,7 +21,13 @@ try {
   // optional .env
 }
 
-const url = process.env.RAG_DATABASE_URL || `postgresql://${process.env.USER}@127.0.0.1:5432/rowe`
+// Operator-only: a direct connection to the shared Supabase database (Project
+// settings > Database > Connection string). Never put this in the app's .env.
+const url = process.env.SUPABASE_DB_URL
+if (!url) {
+  console.error('Set SUPABASE_DB_URL to the Supabase database connection string.')
+  process.exit(1)
+}
 const pool = new pg.Pool({ connectionString: url })
 
 const SAMPLE = [
@@ -191,49 +197,46 @@ async function embedTexts(texts) {
 }
 
 async function main() {
-  await pool.query(`INSERT INTO users (id, email, name, session_count)
-    VALUES ('public', NULL, 'Rowe Public', 0) ON CONFLICT (id) DO NOTHING`)
-
   const projectId = randomUUID()
   const directoryId = randomUUID()
   const ref = 'yellow-pages:public'
 
   await pool.query(
-    `INSERT INTO rag_projects (
+    `INSERT INTO rowe.rag_projects (
        id, owner_id, name, source_type, source_ref, selected, status, files, chunks, metadata
-     ) VALUES ($1, 'public', 'Yellow Pages', 'yellow_pages', $2, true, 'indexing', 0, 0, '{"public":true}'::jsonb)
+     ) VALUES ($1, NULL, 'Yellow Pages', 'yellow_pages', $2, true, 'indexing', 0, 0, '{"public":true}'::jsonb)
      ON CONFLICT (owner_id, source_ref) DO UPDATE SET
        status = 'indexing', error = NULL, updated_at = now()`,
     [projectId, ref]
   )
   const project = await pool.query(
-    `SELECT id FROM rag_projects WHERE owner_id = 'public' AND source_ref = $1`,
+    `SELECT id FROM rowe.rag_projects WHERE owner_id IS NULL AND source_ref = $1`,
     [ref]
   )
   const pid = project.rows[0].id
 
   await pool.query(
-    `INSERT INTO yellow_pages_directories (
+    `INSERT INTO rowe.yellow_pages_directories (
        id, owner_id, name, status, entry_count, rag_project_id, metadata, updated_at
-     ) VALUES ($1, 'public', 'Yellow Pages', 'indexing', 0, $2, '{"public":true}'::jsonb, now())
+     ) VALUES ($1, NULL, 'Yellow Pages', 'indexing', 0, $2, '{"public":true}'::jsonb, now())
      ON CONFLICT (owner_id, name) DO UPDATE SET
        status = 'indexing', rag_project_id = EXCLUDED.rag_project_id, error = NULL, updated_at = now()`,
     [directoryId, pid]
   )
   const dir = await pool.query(
-    `SELECT id FROM yellow_pages_directories WHERE owner_id = 'public' AND name = 'Yellow Pages'`
+    `SELECT id FROM rowe.yellow_pages_directories WHERE owner_id IS NULL AND name = 'Yellow Pages'`
   )
   const did = dir.rows[0].id
 
-  await pool.query(`DELETE FROM yellow_pages_entries WHERE directory_id = $1`, [did])
-  await pool.query(`DELETE FROM rag_documents WHERE project_id = $1`, [pid])
+  await pool.query(`DELETE FROM rowe.yellow_pages_entries WHERE directory_id = $1`, [did])
+  await pool.query(`DELETE FROM rowe.rag_documents WHERE project_id = $1`, [pid])
 
   const chunkIds = []
   const contents = []
   for (const entry of SAMPLE) {
     const entryId = randomUUID()
     await pool.query(
-      `INSERT INTO yellow_pages_entries (
+      `INSERT INTO rowe.yellow_pages_entries (
          id, directory_id, title, category, phone, email, website, address, city, region, country, tags, body, metadata
        ) VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,$9,$10,$11,$12,'{"public":true}'::jsonb)`,
       [
@@ -256,13 +259,13 @@ async function main() {
     const documentId = randomUUID()
     const hash = createHash('sha256').update(content).digest('hex')
     await pool.query(
-      `INSERT INTO rag_documents (id, project_id, path, language, content_hash, byte_size, updated_at)
+      `INSERT INTO rowe.rag_documents (id, project_id, path, language, content_hash, byte_size, updated_at)
        VALUES ($1, $2, $3, 'md', $4, $5, now())`,
       [documentId, pid, path, hash, Buffer.byteLength(content)]
     )
     const chunkId = randomUUID()
     await pool.query(
-      `INSERT INTO rag_chunks (id, document_id, project_id, chunk_index, start_line, end_line, symbol, content)
+      `INSERT INTO rowe.rag_chunks (id, document_id, project_id, chunk_index, start_line, end_line, symbol, content)
        VALUES ($1, $2, $3, 0, 1, $4, $5, $6)`,
       [chunkId, documentId, pid, content.split('\n').length, entry.title, content]
     )
@@ -276,10 +279,10 @@ async function main() {
     if (vectors) {
       for (let i = 0; i < chunkIds.length; i += 1) {
         const literal = `[${vectors[i].join(',')}]`
-        await pool.query(`UPDATE rag_chunks SET embedding = $2::vector WHERE id = $1`, [
-          chunkIds[i],
-          literal
-        ])
+        await pool.query(
+          `UPDATE rowe.rag_chunks SET embedding = $2::extensions.vector WHERE id = $1`,
+          [chunkIds[i], literal]
+        )
         embedded += 1
       }
     }
@@ -288,13 +291,13 @@ async function main() {
   }
 
   await pool.query(
-    `UPDATE yellow_pages_directories
+    `UPDATE rowe.yellow_pages_directories
         SET status = 'ready', entry_count = $2, rag_project_id = $3, error = NULL, updated_at = now()
       WHERE id = $1`,
     [did, SAMPLE.length, pid]
   )
   await pool.query(
-    `UPDATE rag_projects SET status = 'ready', files = $2, chunks = $2, error = NULL, updated_at = now()
+    `UPDATE rowe.rag_projects SET status = 'ready', files = $2, chunks = $2, error = NULL, updated_at = now()
       WHERE id = $1`,
     [pid, SAMPLE.length]
   )

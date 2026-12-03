@@ -37,7 +37,18 @@ import {
   listGithubRepos,
   openGithubTokenPage
 } from './github'
-import { githubOAuthConfigured, signInWithGithubOAuth } from './github-oauth'
+import {
+  currentUser,
+  onUserChange,
+  sendPasswordReset,
+  signInWithGithub,
+  signInWithPassword,
+  signOut,
+  signUpWithPassword,
+  startAuth
+} from './supabase/auth'
+import { supabaseReady } from './supabase/client'
+import { moppooConfigured, moppooStatus } from './moppoo'
 import {
   inspectLocalFolder,
   pickLocalFolder,
@@ -58,7 +69,6 @@ import {
   removeProject,
   setProjectSelected
 } from './rag/projects'
-import { closeRag, migrateRag } from './rag/db'
 import { answerWithRag, ragIsConfigured } from './rag/system-ai'
 import { ragEvents } from './rag/events'
 import { agentProgress } from './agent-progress'
@@ -70,7 +80,7 @@ import {
   buildWorkspaceInventoryContext
 } from './rag/workspace'
 import { buildCursorHandoff } from './rag/handoff'
-import { ensurePublicYellowPagesSeeded, getPublicYellowPagesProjectIds } from './rag/yellow-pages'
+import { getPublicYellowPagesProjectIds } from './rag/yellow-pages'
 import { appendMessage, createThread, deleteThread, getThread, listThreads } from './history'
 import {
   buildAgentAttachmentContext,
@@ -129,11 +139,9 @@ import { answerMeetingQuestion } from './meeting/answer'
 import { setMeetingWindowFocusable } from './meeting/window'
 import { loadRenderer } from './renderer-url'
 import {
-  clearAuthSession,
   getUserPlan,
   getUserProfile,
   listUsageLogs,
-  migrateUsers,
   readPresenceStats,
   saveUserPlan,
   saveUserProfile,
@@ -237,6 +245,8 @@ function authStatus(): {
   cursor: boolean
   platform: NodeJS.Platform
   githubOAuth: boolean
+  supabase: boolean
+  moppoo: boolean
   ragConfigured: boolean
 } {
   const settings = getSettings()
@@ -247,7 +257,9 @@ function authStatus(): {
     github: getGithubProfile(),
     cursor: Boolean(settings.cursorKey),
     platform: process.platform,
-    githubOAuth: githubOAuthConfigured(),
+    githubOAuth: supabaseReady(),
+    supabase: supabaseReady(),
+    moppoo: moppooConfigured(),
     ragConfigured: ragIsConfigured()
   }
 }
@@ -258,8 +270,15 @@ app.whenReady().then(() => {
     console.log(`Rowe bundled snip at ${snip.snipBin}`)
   }
 
-  void migrateUsers().catch((error) => {
-    console.error('[rowe] user/rag migrate failed', error)
+  // Record each sign-in once Supabase restores or creates a session.
+  onUserChange((user) => {
+    if (!user) return
+    void setAuthSession().catch((error: unknown) => {
+      console.error('[rowe] could not record the sign-in', error)
+    })
+  })
+  void startAuth().catch((error: unknown) => {
+    console.error('[rowe] could not restore the Supabase session', error)
   })
 
   electronApp.setAppUserModelId('com.rowe.app')
@@ -347,11 +366,27 @@ app.whenReady().then(() => {
     return authStatus()
   })
 
+  // GitHub sign-in through Supabase. GitHub's own token, when Supabase passes it
+  // through, also connects GitHub for repository indexing.
   ipcMain.handle('auth:github-oauth', async () => {
-    const token = await signInWithGithubOAuth()
-    await connectGithub(token)
-    return token
+    const { githubToken } = await signInWithGithub()
+    if (githubToken) await connectGithub(githubToken)
+    return authStatus()
   })
+
+  ipcMain.handle('auth:user', () => currentUser())
+  ipcMain.handle('auth:sign-in', (_event, input: { email: string; password: string }) =>
+    signInWithPassword(String(input?.email ?? ''), String(input?.password ?? ''))
+  )
+  ipcMain.handle('auth:sign-up', (_event, input: { email: string; password: string }) =>
+    signUpWithPassword(String(input?.email ?? ''), String(input?.password ?? ''))
+  )
+  ipcMain.handle('auth:reset-password', (_event, email: string) =>
+    sendPasswordReset(String(email ?? ''))
+  )
+  ipcMain.handle('auth:sign-out', () => signOut())
+
+  ipcMain.handle('moppoo:status', () => moppooStatus())
 
   ipcMain.handle('auth:open-github-token', () => {
     openGithubTokenPage()
@@ -689,16 +724,9 @@ app.whenReady().then(() => {
     return listThreads()
   })
 
-  ipcMain.handle(
-    'users:set-session',
-    (
-      _event,
-      input: { uid: string; email?: string | null; name?: string | null; photo?: string | null }
-    ) => setAuthSession(input)
-  )
-  ipcMain.handle('users:clear-session', () => {
-    clearAuthSession()
-  })
+  // The signed-in person always comes from the Supabase session in this process,
+  // never from what a window says.
+  ipcMain.handle('users:set-session', () => setAuthSession())
   ipcMain.handle(
     'users:track-presence',
     (_event, extras?: { github?: string; cursor?: boolean; platform?: string }) =>
@@ -819,13 +847,6 @@ app.whenReady().then(() => {
   // Surface the main window so Rowe isn't "lost" behind other apps after restart.
   showMainWindow()
 
-  void migrateRag()
-    .then(() => migrateUsers())
-    .then(() => ensurePublicYellowPagesSeeded())
-    .catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : error)
-    })
-
   createWindow()
 
   app.on('activate', function () {
@@ -840,7 +861,6 @@ app.on('before-quit', () => {
     stopMeeting()
   }
   void disposeCursor()
-  void closeRag()
 })
 
 app.on('window-all-closed', () => {
