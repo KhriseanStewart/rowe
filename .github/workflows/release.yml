@@ -1,0 +1,211 @@
+name: Release
+
+# Push a version tag (git tag v1.2.0 && git push origin v1.2.0) to build the
+# Windows and macOS installers and publish them as a GitHub Release. To rebuild
+# an existing tag, run it from the Actions tab with that tag's name.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v1.2.0)'
+        required: true
+        type: string
+  # Changes to the release setup build the installers (without publishing) so
+  # the PR shows whether packaging still works.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - electron-builder.yml
+      - scripts/install.*
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+
+      - name: Resolve tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            # Dry run: package.json's version, nothing is published.
+            TAG="v$(node -p "require('./package.json').version")"
+          else
+            TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          fi
+          [[ "$TAG" =~ ^v ]] || TAG="v$TAG"
+          VERSION="${TAG#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag $TAG is not a version like v1.2.0"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            target: --win nsis --x64
+          - name: mac-arm64
+            os: macos-latest
+            # Ad-hoc signed: Apple silicon will not run an unsigned app.
+            target: --mac dmg --arm64 -c.mac.identity=-
+          - name: mac-x64
+            os: macos-15-intel
+            target: --mac dmg --x64 -c.mac.identity=-
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # Public values baked into the app (see .env.example). Set them under
+      # Settings > Secrets and variables > Actions, as secrets or variables.
+      MAIN_VITE_SUPABASE_URL: ${{ secrets.MAIN_VITE_SUPABASE_URL || vars.MAIN_VITE_SUPABASE_URL }}
+      MAIN_VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.MAIN_VITE_SUPABASE_PUBLISHABLE_KEY || vars.MAIN_VITE_SUPABASE_PUBLISHABLE_KEY }}
+      MAIN_VITE_MOPPOO_URL: ${{ secrets.MAIN_VITE_MOPPOO_URL || vars.MAIN_VITE_MOPPOO_URL }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || needs.tag.outputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Warn when Supabase defaults are missing
+        shell: bash
+        run: |
+          if [[ -z "$MAIN_VITE_SUPABASE_URL" || -z "$MAIN_VITE_SUPABASE_PUBLISHABLE_KEY" ]]; then
+            echo "::warning::MAIN_VITE_SUPABASE_URL / MAIN_VITE_SUPABASE_PUBLISHABLE_KEY are not set, so this build starts on a local SQLite database with no sign-in."
+          fi
+
+      - name: Set the app version from the tag
+        shell: bash
+        run: npm version "${{ needs.tag.outputs.version }}" --no-git-tag-version --allow-same-version
+
+      # Package install scripts are skipped: koffi's tries to compile itself and
+      # fails on Intel Macs, and Rowe ships koffi's prebuilt binaries from
+      # resources/koffi instead (download-koffi.mjs below). Electron itself and
+      # the other native modules are set up explicitly.
+      - name: Install dependencies
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
+          npx electron-builder install-app-deps
+
+      - name: Download bundled tools for every platform
+        run: |
+          node scripts/download-snip.mjs --all
+          node scripts/download-koffi.mjs --all
+
+      - name: Check and build
+        run: |
+          npm run typecheck
+          npx electron-vite build
+
+      - name: No secrets in the bundle
+        shell: bash
+        run: |
+          # Key formats only: the bundled SQL legitimately names the service_role role.
+          if grep -rEl "sk-ant-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Za-z0-9]{20,}|sk-(proj-)?[A-Za-z0-9]{32,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|sb_secret_[A-Za-z0-9_-]{10,}|postgres(ql)?://[^\"'[:space:]]*:[^@\"'[:space:]]+@" out/; then
+            echo "::error::A secret ended up in the app bundle"
+            exit 1
+          fi
+
+      - name: Package installer
+        run: npx electron-builder ${{ matrix.target }} --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+          if-no-files-found: error
+
+  release:
+    needs: [tag, build]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create the GitHub Release and upload installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.tag.outputs.tag }}
+          VERSION: ${{ needs.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          ASSETS=(
+            "artifacts/rowe-${VERSION}-setup.exe"
+            "artifacts/rowe-${VERSION}-arm64.dmg"
+            "artifacts/rowe-${VERSION}-x64.dmg"
+            scripts/install.sh
+            scripts/install.ps1
+          )
+          for f in "${ASSETS[@]}"; do
+            test -f "$f" || { echo "::error::missing asset: $f"; ls -la artifacts; exit 1; }
+          done
+          (cd artifacts && sha256sum rowe-* > SHA256SUMS.txt)
+          ASSETS+=(artifacts/SHA256SUMS.txt)
+
+          NOTES="$(mktemp)"
+          cat > "$NOTES" <<NOTES
+          Rowe ${TAG}
+
+          ## Install
+
+          ### Windows
+          Download \`rowe-${VERSION}-setup.exe\` below and run it, or in PowerShell:
+
+          \`\`\`powershell
+          irm https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install.ps1 | iex
+          \`\`\`
+
+          ### macOS
+          Apple silicon: \`rowe-${VERSION}-arm64.dmg\`. Intel: \`rowe-${VERSION}-x64.dmg\`. Or in Terminal:
+
+          \`\`\`bash
+          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install.sh | bash
+          \`\`\`
+
+          The app is not yet signed. Windows SmartScreen may warn ("More info" > "Run anyway"); on macOS the install script clears the download quarantine, or right-click the app and choose Open the first time.
+
+          Pin a version with \`ROWE_VERSION=${VERSION}\` (bash) or \`\$env:ROWE_VERSION='${VERSION}'\` (PowerShell).
+          NOTES
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists; replacing its installers"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" --title "Rowe $TAG" --notes-file "$NOTES" --verify-tag
+          fi
