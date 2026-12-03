@@ -104,9 +104,15 @@ jobs:
         shell: bash
         run: npm version "${{ needs.tag.outputs.version }}" --no-git-tag-version --allow-same-version
 
-      # Installs and rebuilds native modules for Electron (postinstall).
+      # Package install scripts are skipped: koffi's tries to compile itself and
+      # fails on Intel Macs, and Rowe ships koffi's prebuilt binaries from
+      # resources/koffi instead (download-koffi.mjs below). Electron itself and
+      # the other native modules are set up explicitly.
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
+          npx electron-builder install-app-deps
 
       - name: Download bundled tools for every platform
         run: |
