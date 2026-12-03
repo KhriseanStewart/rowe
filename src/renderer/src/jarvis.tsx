@@ -128,19 +128,25 @@ function Jarvis(): React.JSX.Element {
             <VoiceOrb className="h-36 w-36" label="Companion ready" />
             <p className="px-0.5 text-[12px] text-agent-text-soft">
               {state.text ? `${state.text} · ` : ''}
-              Press {window.api.platform === 'darwin' ? 'Control-Command-T' : 'Ctrl+Alt+T'} to ask
+              Highlight text, or press{' '}
+              {window.api.platform === 'darwin' ? 'Control-Command-T' : 'Ctrl+Alt+T'} to ask
             </p>
           </div>
         ) : null}
 
         {state.status === 'pick' ? (
           <div className="flex flex-col gap-2 [-webkit-app-region:no-drag]">
-            <p className="px-0.5 text-[13px] font-semibold text-agent-text">Which AI should Companion use?</p>
+            <p className="px-0.5 text-[13px] font-semibold text-agent-text">
+              Which AI should Companion use?
+            </p>
             <p className="px-0.5 text-[12px] leading-4 text-agent-text-soft">
-              Cursor can edit and see your workspace. System AI searches your selected reference projects (same RAG as chat), then answers with the screen context.
+              Cursor can edit and see your workspace. System AI searches your selected reference
+              projects (same RAG as chat), then answers with the screen context.
             </p>
             {state.pickError ? (
-              <p className="px-0.5 text-[12px] font-semibold text-agent-danger">{state.pickError}</p>
+              <p className="px-0.5 text-[12px] font-semibold text-agent-danger">
+                {state.pickError}
+              </p>
             ) : null}
             <button
               type="button"
@@ -171,7 +177,9 @@ function Jarvis(): React.JSX.Element {
             >
               <p className="text-[13px] font-semibold">System AI</p>
               <p className="mt-0.5 text-[11px] text-agent-text-soft">
-                {state.ragReady ? 'RAG over selected reference projects' : 'Select projects and add a System AI key'}
+                {state.ragReady
+                  ? 'RAG over selected reference projects'
+                  : 'Select projects and add a System AI key'}
               </p>
             </button>
           </div>

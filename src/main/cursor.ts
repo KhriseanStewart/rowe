@@ -218,10 +218,7 @@ function pickModel(models: string[]): string {
 
 function resolveCursorApiKey(apiKey?: string): string {
   const key =
-    apiKey?.trim() ||
-    getSettings().cursorKey?.trim() ||
-    process.env.CURSOR_API_KEY?.trim() ||
-    String(import.meta.env.CURSOR_API_KEY ?? '').trim()
+    apiKey?.trim() || getSettings().cursorKey?.trim() || process.env.CURSOR_API_KEY?.trim() || ''
 
   if (!key) {
     throw new Error('Missing Cursor API key. Connect one in Rowe.')

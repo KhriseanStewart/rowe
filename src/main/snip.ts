@@ -1,6 +1,14 @@
 import { app } from 'electron'
 import { execFileSync } from 'child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync
+} from 'fs'
 import { homedir } from 'os'
 import { delimiter, dirname, join } from 'path'
 
@@ -206,10 +214,7 @@ function installRagContextHelper(binDir: string): void {
     return
   }
   const dest = join(binDir, 'rowe-rag-context')
-  writeFileSync(
-    dest,
-    `#!/bin/sh\nif [ -n "$1" ]; then\n  exec cat "$1"\nfi\nexec cat\n`
-  )
+  writeFileSync(dest, `#!/bin/sh\nif [ -n "$1" ]; then\n  exec cat "$1"\nfi\nexec cat\n`)
   chmodSync(dest, 0o755)
 }
 

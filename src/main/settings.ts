@@ -102,15 +102,15 @@ export function getSettings(): AppSettings {
     cursorKey: decodeSecret(raw.cursorKey),
     githubToken: decodeSecret(raw.githubToken),
     github:
-      raw.github && typeof raw.github === 'object'
-        ? (raw.github as GithubProfile)
-        : undefined,
-    companionAi: raw.companionAi === 'system' || raw.companionAi === 'cursor' ? raw.companionAi : undefined,
+      raw.github && typeof raw.github === 'object' ? (raw.github as GithubProfile) : undefined,
+    companionAi:
+      raw.companionAi === 'system' || raw.companionAi === 'cursor' ? raw.companionAi : undefined,
     folderBookmarks:
       raw.folderBookmarks && typeof raw.folderBookmarks === 'object'
         ? (raw.folderBookmarks as Record<string, string>)
         : undefined,
-    userProfileContext: typeof raw.userProfileContext === 'string' ? raw.userProfileContext : undefined,
+    userProfileContext:
+      typeof raw.userProfileContext === 'string' ? raw.userProfileContext : undefined,
     plan: parsePlan(raw.plan),
     activeAgentId: typeof raw.activeAgentId === 'string' ? raw.activeAgentId : undefined
   }
@@ -124,7 +124,8 @@ function parsePlan(value: unknown): LocalPlan | undefined {
   if (data.status !== 'active') return undefined
   return {
     planId: data.planId,
-    planName: typeof data.planName === 'string' ? data.planName : data.planId === 'pro' ? 'Pro' : 'Free',
+    planName:
+      typeof data.planName === 'string' ? data.planName : data.planId === 'pro' ? 'Pro' : 'Free',
     priceUsd: Number(data.priceUsd ?? 0) || 0,
     openRouterBudgetUsd: Number(data.openRouterBudgetUsd ?? 9) || 9,
     status: 'active',

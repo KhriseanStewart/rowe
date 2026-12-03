@@ -80,8 +80,9 @@ export function scoreNameMatch(query: string, name: string): number {
     score = Math.max(score, tokenScore)
 
     // "payemm" + "app" / "mobile" aligning with folder tokens
-    const softBoost = qTokens.filter((token) => SOFT_WORDS.has(token) && nTokens.some((part) => part.includes(token)))
-      .length
+    const softBoost = qTokens.filter(
+      (token) => SOFT_WORDS.has(token) && nTokens.some((part) => part.includes(token))
+    ).length
     if (softBoost && overlap) {
       score = Math.min(0.99, score + 0.08 * softBoost)
     }
@@ -104,10 +105,15 @@ export function contextualMatchBoost(
   if (isLocal) boost += 0.1
   if (path && /\/projects\//i.test(path)) boost += 0.12
   if (path && isSdkNoisePath(path)) boost -= 0.5
-  if (/\b(app|mobile|flutter|ios|android)\b/.test(lower) && /(mobile|app|flutter)/.test(n)) boost += 0.16
+  if (/\b(app|mobile|flutter|ios|android)\b/.test(lower) && /(mobile|app|flutter)/.test(n))
+    boost += 0.16
   if (/\b(api|backend|server)\b/.test(lower) && /(api|backend|server)/.test(n)) boost += 0.16
-  if (/\b(admin|portal|dashboard)\b/.test(lower) && /(admin|portal|dashboard)/.test(n)) boost += 0.16
-  if (/\b(codebase|code base|rate|review|how good|manual|screen|branding)\b/.test(lower) && isLocal) {
+  if (/\b(admin|portal|dashboard)\b/.test(lower) && /(admin|portal|dashboard)/.test(n))
+    boost += 0.16
+  if (
+    /\b(codebase|code base|rate|review|how good|manual|screen|branding)\b/.test(lower) &&
+    isLocal
+  ) {
     boost += 0.06
   }
   return boost
@@ -116,7 +122,11 @@ export function contextualMatchBoost(
 /** Flutter SDK / tooling trees — not user apps. */
 export function isSdkNoisePath(path: string): boolean {
   const normalized = path.replace(/\\/g, '/')
-  if (/\/flutter\/(bin|dev|examples|packages|engine|artifacts|flutter_frontend_server)\b/i.test(normalized)) {
+  if (
+    /\/flutter\/(bin|dev|examples|packages|engine|artifacts|flutter_frontend_server)\b/i.test(
+      normalized
+    )
+  ) {
     return true
   }
   if (/\/(manual_tests|robot_tester|flutter_tools|customer_testing)\b/i.test(normalized)) {
@@ -156,7 +166,9 @@ export function extractNameQueries(question: string): string[] {
     }
   }
 
-  const content = raw.filter((token) => token.length >= 3 && !HARD_STOP.has(token) && !SOFT_WORDS.has(token))
+  const content = raw.filter(
+    (token) => token.length >= 3 && !HARD_STOP.has(token) && !SOFT_WORDS.has(token)
+  )
   for (let i = 0; i < content.length; i += 1) {
     out.add(content[i])
     if (i + 1 < content.length) out.add(`${content[i]} ${content[i + 1]}`)

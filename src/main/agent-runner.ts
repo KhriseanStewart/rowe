@@ -70,10 +70,7 @@ export function cancelAgentRun(agentId: string): boolean {
   return true
 }
 
-export async function startAgentRun(
-  agent: StoredAgent,
-  goal: string
-): Promise<AgentRunStatus> {
+export async function startAgentRun(agent: StoredAgent, goal: string): Promise<AgentRunStatus> {
   const trimmed = goal.trim()
   if (!trimmed) {
     throw new Error('Give the agent a goal to run.')
@@ -245,6 +242,13 @@ async function runLoop(agent: StoredAgent, goal: string, signal: AbortSignal): P
       app.dock?.bounce?.('informational')
     } catch {
       // ignore
+    }
+  } else if (process.platform === 'win32') {
+    const { BrowserWindow } = await import('electron')
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isVisible() && !window.isFocused()) {
+        window.flashFrame(true)
+      }
     }
   }
 }

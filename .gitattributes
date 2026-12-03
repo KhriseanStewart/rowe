@@ -1,0 +1,29 @@
+# Store and check out text files with LF everywhere (matches Prettier's endOfLine: lf),
+# regardless of each developer's core.autocrlf setting.
+* text=auto eol=lf
+
+# Windows batch files must keep CRLF to run correctly.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.webp binary
+*.mp4 binary
+*.webm binary
+*.wav binary
+*.mp3 binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.pdf binary
+*.node binary
+*.exe binary
+*.dll binary
+*.dylib binary
+*.so binary

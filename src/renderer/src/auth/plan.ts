@@ -96,7 +96,9 @@ export async function saveUserPlan(_user: User, planId: PlanId): Promise<UserPla
   return plan
 }
 
-export function planAllowsAsk(plan: UserPlan | null): { ok: true } | { ok: false; message: string } {
+export function planAllowsAsk(
+  plan: UserPlan | null
+): { ok: true } | { ok: false; message: string } {
   if (!plan || plan.status !== 'active') {
     return { ok: false, message: PAYWALL_MESSAGE }
   }

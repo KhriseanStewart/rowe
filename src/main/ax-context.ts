@@ -1,7 +1,13 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import koffi from 'koffi'
-import { chromeLikeName, readActiveAppInfo, readBrowserPageText } from './app-context'
+import {
+  chromeLikeName,
+  readActiveAppInfo,
+  readBrowserPageText,
+  type ActiveAppInfo
+} from './app-context'
+import { readWindowsSources } from './win/context'
 
 const execFileAsync = promisify(execFile)
 
@@ -60,20 +66,20 @@ export async function readScreenContext(input: {
   const highlighted = input.highlight?.trim() ?? ''
   const clipped = input.clipboard?.trim() ?? ''
   const stale = input.staleClipboard?.trim() ?? ''
-  const [app, browser, pageText, mail, outlook] = await Promise.all([
-    readActiveAppInfo(input.appName),
-    readBrowserSelection(input.appName),
-    readBrowserPageText(input.appName),
-    readMailSelection(input.appName),
-    readOutlookSelection(input.appName)
-  ])
-  const ax = readAxContext(input.point)
+  const { app, browser, pageText, mail, outlook, ax } =
+    process.platform === 'win32'
+      ? await readWindowsSources({
+          point: input.point,
+          appName: input.appName,
+          browser: isBrowserApp(input.appName)
+        })
+      : await readMacSources(input.point, input.appName)
   const visible = [pageText, ax.visible, ax.text].filter(Boolean).join('\n\n')
 
   let source: ScreenContext['source'] = 'empty'
   let text = ''
-  let from = mail?.from ?? outlook?.from
-  let subject = mail?.subject ?? outlook?.subject
+  const from = mail?.from ?? outlook?.from
+  const subject = mail?.subject ?? outlook?.subject
 
   if (selected) {
     source = 'selection'
@@ -128,6 +134,27 @@ export async function readScreenContext(input: {
     subject,
     text: text.slice(0, TEXT_LIMIT)
   }
+}
+
+async function readMacSources(
+  point: { x: number; y: number },
+  appName: string
+): Promise<{
+  app: ActiveAppInfo
+  browser: string
+  pageText: string
+  mail?: ScreenContext
+  outlook?: ScreenContext
+  ax: AxSnapshot
+}> {
+  const [app, browser, pageText, mail, outlook] = await Promise.all([
+    readActiveAppInfo(appName),
+    readBrowserSelection(appName),
+    readBrowserPageText(appName),
+    readMailSelection(appName),
+    readOutlookSelection(appName)
+  ])
+  return { app, browser, pageText, mail, outlook, ax: readAxContext(point) }
 }
 
 export function contextIsThin(context: ScreenContext): boolean {

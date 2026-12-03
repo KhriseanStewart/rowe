@@ -3,12 +3,17 @@ import { BrowserWindow } from 'electron'
 
 const GITHUB_OAUTH_PORT = 8791
 
-function githubEnv(name: 'GITHUB_CLIENT_ID' | 'GITHUB_CLIENT_SECRET' | 'GITHUB_EXCHANGE_URL'): string {
-  return (process.env[name] ?? import.meta.env[name] ?? '').trim()
+function githubEnv(
+  name: 'GITHUB_CLIENT_ID' | 'GITHUB_CLIENT_SECRET' | 'GITHUB_EXCHANGE_URL'
+): string {
+  return (process.env[name] ?? '').trim()
 }
 
 export function githubOAuthConfigured(): boolean {
-  return Boolean(githubEnv('GITHUB_CLIENT_ID') && (githubEnv('GITHUB_CLIENT_SECRET') || githubEnv('GITHUB_EXCHANGE_URL')))
+  return Boolean(
+    githubEnv('GITHUB_CLIENT_ID') &&
+    (githubEnv('GITHUB_CLIENT_SECRET') || githubEnv('GITHUB_EXCHANGE_URL'))
+  )
 }
 
 export async function signInWithGithubOAuth(): Promise<string> {
@@ -16,7 +21,9 @@ export async function signInWithGithubOAuth(): Promise<string> {
   const clientSecret = githubEnv('GITHUB_CLIENT_SECRET')
   const exchangeUrl = githubEnv('GITHUB_EXCHANGE_URL')
   if (!clientId || (!clientSecret && !exchangeUrl)) {
-    throw new Error('GitHub OAuth is not configured. Add GITHUB_CLIENT_ID and a secret or GITHUB_EXCHANGE_URL.')
+    throw new Error(
+      'GitHub OAuth is not configured. Add GITHUB_CLIENT_ID and a secret or GITHUB_EXCHANGE_URL.'
+    )
   }
 
   const { waitForCode, close } = await listenForCode()

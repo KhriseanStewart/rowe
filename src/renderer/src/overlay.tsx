@@ -50,8 +50,18 @@ function CursorMark({ kind }: { kind: CursorKind }): React.JSX.Element {
   if (kind === 'cross') {
     return (
       <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
-        <path d="M7.5 1.4v12.2M1.4 7.5h12.2" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" />
-        <path d="M7.5 1.4v12.2M1.4 7.5h12.2" stroke="#0a84ff" strokeWidth="1.25" strokeLinecap="round" />
+        <path
+          d="M7.5 1.4v12.2M1.4 7.5h12.2"
+          stroke="#fff"
+          strokeWidth="2.3"
+          strokeLinecap="round"
+        />
+        <path
+          d="M7.5 1.4v12.2M1.4 7.5h12.2"
+          stroke="#0a84ff"
+          strokeWidth="1.25"
+          strokeLinecap="round"
+        />
       </svg>
     )
   }
@@ -68,7 +78,12 @@ function CursorMark({ kind }: { kind: CursorKind }): React.JSX.Element {
         style={{ transform: `rotate(${rotate}deg)` }}
       >
         <path d="M7.5 1.5v12M1.5 7.5h12" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" />
-        <path d="M7.5 1.5v12M1.5 7.5h12" stroke="#0a84ff" strokeWidth="1.25" strokeLinecap="round" />
+        <path
+          d="M7.5 1.5v12M1.5 7.5h12"
+          stroke="#0a84ff"
+          strokeWidth="1.25"
+          strokeLinecap="round"
+        />
       </svg>
     )
   }
@@ -77,7 +92,14 @@ function CursorMark({ kind }: { kind: CursorKind }): React.JSX.Element {
     return (
       <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
         <circle cx="7.5" cy="7.5" r="5.2" stroke="#fff" strokeWidth="2.2" />
-        <circle cx="7.5" cy="7.5" r="5.2" stroke="#0a84ff" strokeWidth="1.25" strokeDasharray="8 8" />
+        <circle
+          cx="7.5"
+          cy="7.5"
+          r="5.2"
+          stroke="#0a84ff"
+          strokeWidth="1.25"
+          strokeDasharray="8 8"
+        />
       </svg>
     )
   }

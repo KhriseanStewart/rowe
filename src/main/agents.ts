@@ -68,10 +68,7 @@ export function getAgent(nameOrId: string): StoredAgent | undefined {
   const needle = nameOrId.trim().toLowerCase()
   if (!needle) return undefined
   return readAgents().agents.find(
-    (agent) =>
-      agent.id === nameOrId ||
-      agent.slug === needle ||
-      agent.name.toLowerCase() === needle
+    (agent) => agent.id === nameOrId || agent.slug === needle || agent.name.toLowerCase() === needle
   )
 }
 

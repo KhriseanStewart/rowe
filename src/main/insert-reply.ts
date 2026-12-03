@@ -3,6 +3,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { runBrowserJavaScript } from './app-context'
 import { activateApp, pasteText } from './platform'
+import { focusWindowsReplyField, openWindowsOutlookReply } from './win/context'
 
 const execFileAsync = promisify(execFile)
 
@@ -146,7 +147,13 @@ end tell`
 }
 
 async function openOutlookReply(appName: string): Promise<boolean> {
-  if (process.platform !== 'darwin' || !/outlook/i.test(appName)) {
+  if (!/outlook/i.test(appName)) {
+    return false
+  }
+  if (process.platform === 'win32') {
+    return openWindowsOutlookReply()
+  }
+  if (process.platform !== 'darwin') {
     return false
   }
 
@@ -212,6 +219,9 @@ const OPEN_WEB_REPLY_JS = `(function(){
 async function openWebReply(appName: string): Promise<boolean> {
   if (!/chrome|safari|arc|brave|edg|firefox|dia|vivaldi|opera|comet|orion/i.test(appName)) {
     return false
+  }
+  if (process.platform === 'win32') {
+    return focusWindowsReplyField(appName)
   }
   const result = await runBrowserJavaScript(appName, OPEN_WEB_REPLY_JS)
   return result === 'compose' || result === 'clicked'

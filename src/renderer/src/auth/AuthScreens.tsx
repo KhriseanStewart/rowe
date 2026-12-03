@@ -63,23 +63,26 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [profile, setProfile] = useState<UserProfile | null>(null)
-  const [profileLoading, setProfileLoading] = useState(false)
+  const [profileLoading, setProfileLoading] = useState(() => Boolean(user))
   const [profileForm, setProfileForm] = useState<UserProfile>({ username: '', roles: [] })
   const [plan, setPlan] = useState<UserPlan | null>(null)
-  const [planLoading, setPlanLoading] = useState(false)
+  const [planLoading, setPlanLoading] = useState(() => Boolean(user))
   const ready = firebaseReady()
 
+  // When the signed-in user changes, clear the previous user's profile/plan and mark
+  // loading (adjusted during render; the effect below only does the async work).
+  const [loadedUser, setLoadedUser] = useState(user)
+  if (loadedUser !== user) {
+    setLoadedUser(user)
+    setProfile(null)
+    setPlan(null)
+    setProfileLoading(Boolean(user))
+    setPlanLoading(Boolean(user))
+  }
+
   useEffect(() => {
-    if (!user) {
-      setProfile(null)
-      setPlan(null)
-      setProfileLoading(false)
-      setPlanLoading(false)
-      return
-    }
+    if (!user) return
     let cancelled = false
-    setProfileLoading(true)
-    setPlanLoading(true)
     void (async () => {
       try {
         await trackSignIn(user).catch(() => undefined)
@@ -259,7 +262,12 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
           <div className="ui-stack">
             {status?.githubOAuth ? (
               <>
-                <button type="button" className="ui-btn ui-btn-primary" disabled={busy} onClick={signInGithub}>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-primary"
+                  disabled={busy}
+                  onClick={signInGithub}
+                >
                   {busy ? 'Opening GitHub…' : 'Continue with GitHub'}
                 </button>
                 <div className="ui-divider">or</div>
@@ -347,7 +355,8 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
               <p className="ui-kicker">Profile</p>
               <h2 className="ui-title">Tell Rowe about you</h2>
               <p className="ui-copy">
-                A short profile helps System AI match tone and priorities. You can change this later.
+                A short profile helps System AI match tone and priorities. You can change this
+                later.
               </p>
             </div>
           </div>
@@ -519,7 +528,9 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
                     {item.priceUsd > 0 ? <span>/mo</span> : null}
                   </p>
                 </div>
-                <p className="ui-plan-meta">Monthly AI budget · ${item.openRouterBudgetUsd.toFixed(0)}</p>
+                <p className="ui-plan-meta">
+                  Monthly AI budget · ${item.openRouterBudgetUsd.toFixed(0)}
+                </p>
               </button>
             ))}
             {error ? <p className="ui-error">{error}</p> : null}
@@ -549,10 +560,20 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
               <section className="ui-section">
                 <p className="ui-section-title">GitHub</p>
                 <div className="ui-tabs" role="tablist">
-                  <button type="button" className="ui-tab" data-on={tab === 'oauth'} onClick={() => setTab('oauth')}>
+                  <button
+                    type="button"
+                    className="ui-tab"
+                    data-on={tab === 'oauth'}
+                    onClick={() => setTab('oauth')}
+                  >
                     Connect
                   </button>
-                  <button type="button" className="ui-tab" data-on={tab === 'key'} onClick={() => setTab('key')}>
+                  <button
+                    type="button"
+                    className="ui-tab"
+                    data-on={tab === 'key'}
+                    onClick={() => setTab('key')}
+                  >
                     Use a token
                   </button>
                 </div>
@@ -563,7 +584,9 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
                     disabled={busy || !status?.githubOAuth}
                     onClick={signInGithub}
                   >
-                    {status?.githubOAuth ? 'Continue with GitHub' : 'Add GITHUB_CLIENT_ID to enable this'}
+                    {status?.githubOAuth
+                      ? 'Continue with GitHub'
+                      : 'Add GITHUB_CLIENT_ID to enable this'}
                   </button>
                 ) : (
                   <form className="flex flex-col gap-3" onSubmit={saveGithubKey}>
@@ -583,7 +606,11 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
                     >
                       Create a repo/contents token
                     </button>
-                    <button type="submit" disabled={busy || !githubToken.trim()} className="ui-btn ui-btn-secondary">
+                    <button
+                      type="submit"
+                      disabled={busy || !githubToken.trim()}
+                      className="ui-btn ui-btn-secondary"
+                    >
                       Save GitHub token
                     </button>
                   </form>
@@ -641,7 +668,11 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
                       type="password"
                       autoComplete="off"
                     />
-                    <button type="submit" disabled={busy || !cursorKey.trim()} className="ui-btn ui-btn-secondary">
+                    <button
+                      type="submit"
+                      disabled={busy || !cursorKey.trim()}
+                      className="ui-btn ui-btn-secondary"
+                    >
                       Save Cursor key
                     </button>
                   </form>
@@ -678,7 +709,11 @@ function authErrorMessage(caught: unknown): string {
   if (code === 'auth/email-already-in-use') {
     return 'That email already has an account. Log in instead.'
   }
-  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
     return 'Email or password is incorrect.'
   }
   if (code === 'auth/weak-password') {

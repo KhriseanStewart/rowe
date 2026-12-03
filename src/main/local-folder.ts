@@ -202,10 +202,48 @@ export function resolveAccessTargetFromQuestion(question: string): FileAccessReq
   )
 
   const stop = new Set([
-    'the', 'and', 'for', 'from', 'with', 'what', 'which', 'this', 'that', 'your', 'mine',
-    'please', 'check', 'list', 'scan', 'search', 'find', 'look', 'show', 'folder', 'folders',
-    'project', 'projects', 'app', 'apps', 'file', 'files', 'local', 'machine', 'computer',
-    'granted', 'access', 'under', 'into', 'about', 'code', 'my', 'a', 'an', 'to', 'in', 'on'
+    'the',
+    'and',
+    'for',
+    'from',
+    'with',
+    'what',
+    'which',
+    'this',
+    'that',
+    'your',
+    'mine',
+    'please',
+    'check',
+    'list',
+    'scan',
+    'search',
+    'find',
+    'look',
+    'show',
+    'folder',
+    'folders',
+    'project',
+    'projects',
+    'app',
+    'apps',
+    'file',
+    'files',
+    'local',
+    'machine',
+    'computer',
+    'granted',
+    'access',
+    'under',
+    'into',
+    'about',
+    'code',
+    'my',
+    'a',
+    'an',
+    'to',
+    'in',
+    'on'
   ])
 
   const tokens = [...trimmed.matchAll(/\b([A-Za-z][A-Za-z0-9._-]{1,})\b/g)]
@@ -221,11 +259,19 @@ export function resolveAccessTargetFromQuestion(question: string): FileAccessReq
     const expanded = expandUserPath(fileMatch[1])
     wantFile = true
     targetLabel = basename(expanded)
-    defaultPath = firstExistingPath(expanded, dirname(expanded), findNamedPath(basename(expanded), bases, true))
+    defaultPath = firstExistingPath(
+      expanded,
+      dirname(expanded),
+      findNamedPath(basename(expanded), bases, true)
+    )
   } else if (pathMatch?.[0]) {
     const expanded = expandUserPath(pathMatch[0])
     targetLabel = basename(expanded)
-    defaultPath = firstExistingPath(expanded, findNamedPath(pathMatch[0], bases, false), findNamedPath(basename(expanded), bases, false))
+    defaultPath = firstExistingPath(
+      expanded,
+      findNamedPath(pathMatch[0], bases, false),
+      findNamedPath(basename(expanded), bases, false)
+    )
   }
 
   if (!defaultPath) {
@@ -242,7 +288,11 @@ export function resolveAccessTargetFromQuestion(question: string): FileAccessReq
   if (!defaultPath && !targetLabel && tokens[0]) {
     // Still name the thing even if we cannot resolve it on disk yet — picker opens near home/dev.
     targetLabel = tokens[0]
-    defaultPath = firstExistingPath(join(homedir(), 'dev', 'projects'), join(homedir(), 'dev'), homedir())
+    defaultPath = firstExistingPath(
+      join(homedir(), 'dev', 'projects'),
+      join(homedir(), 'dev'),
+      homedir()
+    )
   }
 
   if (!targetLabel && !defaultPath) return undefined
@@ -284,7 +334,7 @@ function expandUserPath(value: string): string {
 }
 
 function findNamedPath(nameOrRel: string, bases: string[], wantFile: boolean): string | undefined {
-  const needle = nameOrRel.replace(/^[~\/]+/, '').replace(/\\/g, '/')
+  const needle = nameOrRel.replace(/^[~/]+/, '').replace(/\\/g, '/')
   const lower = needle.toLowerCase()
   const leaf = basename(needle).toLowerCase()
 
@@ -302,7 +352,12 @@ function findNamedPath(nameOrRel: string, bases: string[], wantFile: boolean): s
   return undefined
 }
 
-function shallowFind(root: string, leafLower: string, wantFile: boolean, maxDepth: number): string | undefined {
+function shallowFind(
+  root: string,
+  leafLower: string,
+  wantFile: boolean,
+  maxDepth: number
+): string | undefined {
   const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }]
   const started = Date.now()
   let best: string | undefined
@@ -322,7 +377,11 @@ function shallowFind(root: string, leafLower: string, wantFile: boolean, maxDept
       if (SKIP.has(entry.name)) continue
       if (/^(Library|Application Support|Caches|node_modules)$/i.test(entry.name)) continue
       const next = join(current.dir, entry.name)
-      if (entry.name.toLowerCase() === leafLower && matchesKind(next, wantFile) && !isNoiseDir(next)) {
+      if (
+        entry.name.toLowerCase() === leafLower &&
+        matchesKind(next, wantFile) &&
+        !isNoiseDir(next)
+      ) {
         // Prefer project-like folders (package.json, etc.) over app-support namesakes.
         if (!wantFile && isProjectish(next)) return resolve(next)
         best = best || resolve(next)

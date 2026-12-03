@@ -21,6 +21,8 @@ asarUnpack:
   - node_modules/uiohook-napi/**
   - node_modules/koffi/**
   - node_modules/@koromix/**
+  - node_modules/@maliant-technologies/node-system-audio/**
+  - node_modules/@kutalia/whisper-node-addon/**
 win:
   executableName: rowe
   icon: build/icon.ico

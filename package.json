@@ -14,7 +14,9 @@
     "deploy:functions": "firebase deploy --only functions,firestore --project sample-firebase-ai-app-1e611",
     "rag:check": "pg_isready -h 127.0.0.1 -p 5432 -d rowe",
     "rag:migrate": "psql \"${RAG_DATABASE_URL:-postgresql://$USER@127.0.0.1:5432/rowe}\" -f migrations/001_rag.sql && psql \"${RAG_DATABASE_URL:-postgresql://$USER@127.0.0.1:5432/rowe}\" -f migrations/002_users.sql && psql \"${RAG_DATABASE_URL:-postgresql://$USER@127.0.0.1:5432/rowe}\" -f migrations/003_yellow_pages_public.sql",
-    "rag:test": "bun test src/main/rag/rag.test.ts",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "format:check": "prettier --check .",
+    "rag:test": "node --import tsx --test src/main/rag/rag.test.ts",
     "download-snip": "node scripts/download-snip.mjs",
     "download-koffi": "node scripts/download-koffi.mjs",
     "start": "electron-vite preview",
@@ -30,6 +32,8 @@
     "@cursor/sdk": "^1.0.31",
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
+    "@kutalia/whisper-node-addon": "^1.1.0",
+    "@maliant-technologies/node-system-audio": "^0.1.0",
     "@openrouter/sdk": "^1.2.129",
     "electron-updater": "^6.3.9",
     "firebase": "^12.19.0",
@@ -51,6 +55,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
+    "bun-types": "^1.4.4",
     "electron": "^39.2.6",
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
@@ -62,7 +67,15 @@
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
     "tailwindcss": "^4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^7.2.6"
+  },
+  "optionalDependencies": {
+    "@esbuild/win32-x64": "^0.28.2",
+    "@koromix/koffi-win32-x64": "^3.2.1",
+    "@rollup/rollup-win32-x64-msvc": "^4.68.5",
+    "@tailwindcss/oxide-win32-x64-msvc": "^4.3.5",
+    "lightningcss-win32-x64-msvc": "^1.33.0"
   }
 }

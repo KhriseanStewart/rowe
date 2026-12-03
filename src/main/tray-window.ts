@@ -2,6 +2,7 @@ import { BrowserWindow, Menu, Tray, app, globalShortcut, nativeImage, screen } f
 import { join } from 'path'
 import icon from '../../resources/icon.png?asset'
 import { isCompanionActive, startCompanion, stopCompanion } from './companion'
+import { startMeeting } from './meeting/session'
 import { trayShowShortcut } from './platform'
 import { loadRenderer } from './renderer-url'
 
@@ -59,6 +60,7 @@ export function initTray(): void {
       Menu.buildFromTemplate([
         { label: 'Open App', click: () => openAppHandler?.() },
         { label: 'Companion Mode', click: () => startCompanion() },
+        { label: 'Meeting Mode', click: () => void startMeeting() },
         { label: 'Quit', role: 'quit' }
       ])
     )
@@ -67,9 +69,11 @@ export function initTray(): void {
   createTrayWindow()
 
   const showShortcut = trayShowShortcut()
-  if (!globalShortcut.register(showShortcut, () => {
-    openTrayWindow()
-  })) {
+  if (
+    !globalShortcut.register(showShortcut, () => {
+      openTrayWindow()
+    })
+  ) {
     console.error(`Could not register ${showShortcut}`)
   }
 
@@ -104,7 +108,7 @@ function createTrayWindow(): void {
     ...(process.platform === 'darwin' ? { type: 'panel' as const } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true
     }
   })
 
@@ -137,6 +141,7 @@ export function openTrayWindow(): void {
     stopCompanion()
   }
 
+  // Always show (don't toggle off) so Ctrl+Alt+S reliably unhides Rowe.
   showTrayWindow()
 }
 
@@ -181,13 +186,21 @@ function toggleTrayWindow(): void {
 
 function showTrayWindow(): void {
   if (!trayWindow) {
+    createTrayWindow()
+  }
+  if (!trayWindow) {
     return
   }
 
   alignWindow()
   trayWindow.setBackgroundColor('#00000000')
-  trayWindow.show()
   pinTrayWindow()
+  if (trayWindow.isMinimized()) {
+    trayWindow.restore()
+  }
+  trayWindow.show()
+  trayWindow.moveTop()
+  trayWindow.focus()
   trayWindow.webContents.focus()
 }
 
