@@ -38,8 +38,6 @@ type ProjectLibraryProps = {
   onGithubConnected: () => Promise<void>
 }
 
-const minimumProjects = 3
-
 /** Electron wraps IPC throws as "Error invoking remote method 'x': Error: message". */
 function formatRemoteError(caught: unknown, fallback: string): string {
   const raw =
@@ -201,14 +199,12 @@ export default function ProjectLibrary({
 
   const browseDevice = async (): Promise<void> => {
     setError('')
-    const picked = await window.api.pickLocalFolder()
-    if (!picked?.path) {
-      return
-    }
-    setSource('local')
     setAdding(true)
-    setPendingLocal(picked.path)
     try {
+      const picked = await window.api.pickLocalFolder()
+      if (!picked?.path) return
+      setSource('local')
+      setPendingLocal(picked.path)
       const project = await window.api.addLocalProject({
         path: picked.path,
         bookmark: picked.bookmark
@@ -265,16 +261,20 @@ export default function ProjectLibrary({
             ← Back to chat
           </button>
           <p className="text-[13px] font-semibold text-agent-text-soft">
-            {readyCount} ready{readyCount < minimumProjects ? ` · need ${minimumProjects}` : ''}
+            {readyCount} ready · {selectedCount} selected
           </p>
         </header>
-
+        <h1 className="mb-2 mt-4 text-[26px] font-medium tracking-tight">Reference projects</h1>
+        <p className="mb-6 text-[13px] leading-6 text-agent-text-soft">
+          Add codebases, then select the ones Rowe should use as context.
+        </p>
         <section className="rounded-2xl border border-agent-stroke bg-agent-surface p-4">
-          <div className="ui-tabs" role="tablist" aria-label="Project source">
+          <div className="ui-tabs" role="group" aria-label="Project source">
             <button
               type="button"
               className="ui-tab"
               data-on={source === 'github'}
+              aria-pressed={source === 'github'}
               onClick={() => {
                 setSource('github')
                 setError('')
@@ -286,6 +286,7 @@ export default function ProjectLibrary({
               type="button"
               className="ui-tab"
               data-on={source === 'local'}
+              aria-pressed={source === 'local'}
               onClick={() => {
                 setSource('local')
                 setError('')
@@ -308,16 +309,19 @@ export default function ProjectLibrary({
                     value={repoQuery}
                     onChange={(event) => setRepoQuery(event.target.value)}
                     placeholder="Search repositories"
+                    aria-label="Search repositories"
                   />
                   <button
                     type="button"
                     className="ui-btn shrink-0"
-                    disabled={adding || availableRepos.length === 0}
+                    disabled={adding || loadingRepos || availableRepos.length === 0}
                     onClick={() => {
                       void addAllGithubRepos()
                     }}
                   >
-                    Add all
+                    {adding && !pendingRepo
+                      ? 'Adding…'
+                      : `Add ${Math.min(availableRepos.length, 20) || 'all'}`}
                   </button>
                 </div>
                 <div className="repo-list">
@@ -328,7 +332,9 @@ export default function ProjectLibrary({
                   ) : availableRepos.length === 0 ? (
                     <p className="px-3 py-10 text-center text-[13px] text-agent-text-soft">
                       {repos.length
-                        ? 'Every matching repo is already added.'
+                        ? repoQuery.trim()
+                          ? 'No new repositories match your search. Try another name.'
+                          : 'All repositories are already in your library.'
                         : 'No repositories found.'}
                     </p>
                   ) : (
@@ -375,6 +381,8 @@ export default function ProjectLibrary({
                       className="ui-input"
                       value={githubToken}
                       onChange={(event) => setGithubToken(event.target.value)}
+                      type="password"
+                      aria-label="GitHub personal access token"
                       placeholder="ghp_…"
                       autoComplete="off"
                     />
@@ -388,7 +396,7 @@ export default function ProjectLibrary({
                         })
                       }}
                     >
-                      Save token
+                      {connecting ? 'Connecting…' : 'Save token'}
                     </button>
                     <button
                       type="button"
@@ -445,7 +453,11 @@ export default function ProjectLibrary({
             </div>
           )}
 
-          {error ? <p className="ui-error mt-3">{error}</p> : null}
+          {error ? (
+            <p className="ui-error mt-3" role="alert">
+              {error}
+            </p>
+          ) : null}
         </section>
 
         {projects.length > 0 ? (
@@ -494,11 +506,12 @@ function ProjectCard({
     <article className="flex items-center gap-3 rounded-xl border border-agent-stroke bg-agent-surface px-3 py-3">
       <button
         type="button"
-        className={`grid size-5 shrink-0 place-items-center rounded-md border ${
+        className={`project-selection grid size-8 shrink-0 place-items-center rounded-md border ${
           project.selected
             ? 'border-agent-accent bg-agent-accent text-white'
             : 'border-agent-stroke text-transparent'
         }`}
+        aria-pressed={project.selected}
         aria-label={`${project.selected ? 'Deselect' : 'Select'} ${project.name}`}
         onClick={onToggle}
       >
@@ -523,7 +536,9 @@ function ProjectCard({
                 : shortPath(project.location)}
         </p>
         {project.error ? (
-          <p className="truncate text-[12px] text-agent-danger">{project.error}</p>
+          <p className="text-[12px] break-words text-agent-danger" role="alert">
+            {project.error}
+          </p>
         ) : null}
       </div>
       <button

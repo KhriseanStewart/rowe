@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { RoweUser as User } from '../auth/useRoweUser'
 import RoweMark from './RoweMark'
 import {
@@ -21,12 +21,21 @@ type SettingsPanelProps = {
 }
 
 export default function SettingsPanel({ user, onClose }: SettingsPanelProps): React.JSX.Element {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const [reload, setReload] = useState(0)
   const [plan, setPlan] = useState<UserPlan | null>(null)
   const [logs, setLogs] = useState<UsageLogEntry[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(() => Boolean(user))
+  const [moppooError, setMoppooError] = useState('')
   const [moppoo, setMoppoo] = useState<MoppooStatus | null>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    dialog?.showModal()
+    return () => dialog?.close()
+  }, [])
 
   // When the signed-in user changes, drop the previous user's data and mark loading
   // (adjusted during render; the effect below only does the async fetch).
@@ -52,6 +61,7 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
         if (!cancelled) {
           setPlan(null)
           setLogs([])
+          setError('Could not load your plan and usage. Please try again.')
         }
       })
       .finally(() => {
@@ -62,11 +72,14 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
       .then((next) => {
         if (!cancelled) setMoppoo(next)
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!cancelled)
+          setMoppooError('Could not check the Moppoo connection. Reopen Settings to try again.')
+      })
     return () => {
       cancelled = true
     }
-  }, [user])
+  }, [user, reload])
 
   const choosePlan = async (planId: PlanId): Promise<void> => {
     if (!user) return
@@ -89,14 +102,23 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
     : 0
 
   return (
-    <div className="ui-overlay z-40">
+    <dialog
+      ref={dialogRef}
+      className="ui-overlay ui-dialog z-40"
+      aria-labelledby="settings-title"
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
+    >
       <div className="ui-card ui-card-wide desktop-settings">
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
             <RoweMark className="size-10 shrink-0" />
             <div className="min-w-0">
-              <p className="ui-kicker">Settings</p>
-              <h2 className="ui-title">Plan & usage</h2>
+              <h2 className="ui-title" id="settings-title">
+                Settings
+              </h2>
               <p className="ui-copy">
                 Free includes a $9 monthly AI usage budget while we test Rowe. Paid plans will land
                 once billing is ready.
@@ -109,7 +131,9 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
         </div>
 
         {loading ? (
-          <p className="ui-copy">Loading plan…</p>
+          <p className="ui-copy" role="status">
+            Loading plan and usage…
+          </p>
         ) : (
           <div className="ui-stack">
             <section className="ui-section desktop-settings-block">
@@ -220,7 +244,9 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
             <section className="ui-section">
               <p className="ui-section-title">Moppoo workflows</p>
               {!moppoo ? (
-                <p className="ui-copy">Checking Moppoo…</p>
+                <p className="ui-copy" role={moppooError ? 'alert' : 'status'}>
+                  {moppooError || 'Checking Moppoo…'}
+                </p>
               ) : !moppoo.configured ? (
                 <p className="ui-copy">
                   Moppoo isn’t set up. Add <code>MOPPOO_URL</code> to <code>.env</code> to build and
@@ -239,10 +265,25 @@ export default function SettingsPanel({ user, onClose }: SettingsPanelProps): Re
               )}
             </section>
 
-            {error ? <p className="ui-error">{error}</p> : null}
+            {error ? (
+              <div role="alert">
+                <p className="ui-error">{error}</p>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-secondary mt-3"
+                  onClick={() => {
+                    setError('')
+                    setLoading(true)
+                    setReload((value) => value + 1)
+                  }}
+                >
+                  Try again
+                </button>
+              </div>
+            ) : null}
           </div>
         )}
       </div>
-    </div>
+    </dialog>
   )
 }
