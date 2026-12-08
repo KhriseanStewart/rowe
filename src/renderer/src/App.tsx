@@ -73,12 +73,15 @@ export default function App(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [gain, setGain] = useState<SnipGain | null>(null)
   const [presence, setPresence] = useState<PresenceStats | null>(null)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [navigationError, setNavigationError] = useState('')
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
   const [projects, setProjects] = useState<ReferenceProject[]>([])
   const [showProjects, setShowProjects] = useState(false)
   const [librarySource, setLibrarySource] = useState<'github' | 'local'>('github')
   const [assistantMode, setAssistantMode] = useState<AssistantMode>(() => {
-    return window.localStorage.getItem('rowe-assistant-mode') === 'system' ? 'system' : 'cursor'
+    return window.localStorage.getItem('rowe-assistant-mode') === 'cursor' ? 'cursor' : 'system'
   })
   const [activeAgentName, setActiveAgentName] = useState<string | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
@@ -89,6 +92,41 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     threadIdRef.current = threadId
   }, [threadId])
+
+  useEffect(() => {
+    if (!showProjects && !showSettings && !busy) inputRef.current?.focus()
+  }, [showProjects, showSettings, busy])
+
+  useEffect(() => {
+    if (!sidebarOpen || showSettings) return
+    const previousFocus = document.activeElement as HTMLElement | null
+    const focusable = (): HTMLElement[] =>
+      Array.from(
+        sidebarRef.current?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), summary, a[href]'
+        ) ?? []
+      ).filter((element) => element.getClientRects().length > 0)
+    focusable()[0]?.focus()
+    const handleKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setSidebarOpen(false)
+      if (event.key !== 'Tab') return
+      const elements = focusable()
+      const first = elements[0]
+      const last = elements.at(-1)
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last?.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first?.focus()
+      }
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => {
+      window.removeEventListener('keydown', handleKey)
+      previousFocus?.focus()
+    }
+  }, [sidebarOpen, showSettings])
 
   useEffect(() => {
     void window.api.getAuthStatus().then(setAuth)
@@ -112,9 +150,12 @@ export default function App(): React.JSX.Element {
   }, [showProjects])
 
   const openThread = async (id: string): Promise<void> => {
+    if (busyRef.current) return
+    setNavigationError('')
     const thread = await window.api.getHistory(id)
     setThreadId(id)
     setShowProjects(false)
+    setSidebarOpen(false)
     setMessages(
       (thread?.messages ?? []).map((item) => {
         const parsed = splitMessageSources(item.text)
@@ -302,10 +343,13 @@ export default function App(): React.JSX.Element {
   }
 
   const startThread = async (): Promise<string> => {
+    if (busyRef.current) throw new Error('Wait for Rowe to finish before starting a new chat.')
     const thread = await window.api.createHistory()
     setThreads(await window.api.listHistory())
     setThreadId(thread.id)
+    threadIdRef.current = thread.id
     setMessages([])
+    setSidebarOpen(false)
     return thread.id
   }
 
@@ -456,7 +500,23 @@ export default function App(): React.JSX.Element {
       return
     }
 
-    const activeId = threadIdRef.current ?? (await startThread())
+    busyRef.current = true
+    setBusy(true)
+    let activeId: string
+    try {
+      // Reserve this submission before awaiting IPC so repeated Enter cannot create duplicate asks.
+      activeId = threadIdRef.current ?? (await window.api.createHistory()).id
+      threadIdRef.current = activeId
+      setThreadId(activeId)
+    } catch {
+      busyRef.current = false
+      setBusy(false)
+      setValue(text)
+      setNavigationError(
+        'Could not start this chat. Your message is saved below; try sending it again.'
+      )
+      return
+    }
     const assistantId = crypto.randomUUID()
     streamingIdRef.current = assistantId
     busyRef.current = true
@@ -566,9 +626,10 @@ export default function App(): React.JSX.Element {
   const onSubmit = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
     const text = value.trim()
-    if (!text) {
+    if (!text || busyRef.current || !canAsk) {
       return
     }
+    setNavigationError('')
     setValue('')
     await askRowe(text)
   }
@@ -586,10 +647,31 @@ export default function App(): React.JSX.Element {
   return (
     <div className="app-shell desktop-shell flex h-full min-h-0 overflow-hidden bg-agent-bg">
       <aside
+        ref={sidebarRef}
+        id="chat-sidebar"
+        aria-label="Chats and projects"
         className={`${
-          sidebarOpen ? 'flex' : 'hidden md:flex'
+          sidebarOpen ? 'flex is-open' : 'hidden'
         } desktop-sidebar w-[min(100%,17.5rem)] shrink-0 flex-col pt-14`}
       >
+        <button
+          type="button"
+          className="desktop-drawer-close desktop-toolbar-btn"
+          aria-label="Close history"
+          onClick={() => setSidebarOpen(false)}
+        >
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+          >
+            <path d="m6 6 12 12M6 18 18 6" />
+          </svg>
+        </button>
         <div className="desktop-drag-rail flex items-center justify-between gap-3 px-4 pb-4">
           <div className="flex min-w-0 items-center gap-3">
             <RoweMark className="size-8" />
@@ -603,18 +685,38 @@ export default function App(): React.JSX.Element {
           <button
             type="button"
             className="desktop-new-btn"
+            disabled={busy}
             onClick={() => {
-              void startThread()
+              setNavigationError('')
+              void startThread().catch(() =>
+                setNavigationError('Could not create a chat. Please try again.')
+              )
               setShowProjects(false)
             }}
           >
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            >
+              <path d="M12 5v14M5 12h14" />
+            </svg>
             New chat
           </button>
         </div>
         <button
           type="button"
-          className={`desktop-nav-card mx-3 mb-3 flex items-center gap-3 rounded-2xl px-3 py-3 text-left ${showProjects ? 'is-active' : ''}`}
-          onClick={() => setShowProjects(true)}
+          className={`desktop-library-nav desktop-nav-card mx-3 mb-3 flex items-center gap-3 rounded-2xl px-3 py-3 text-left ${showProjects ? 'is-active' : ''}`}
+          title={`${readyProjects.length} projects ready · ${selectedProjects.length} selected`}
+          aria-current={showProjects ? 'page' : undefined}
+          onClick={() => {
+            setShowProjects(true)
+            setSidebarOpen(false)
+          }}
         >
           <span className="grid size-8 place-items-center rounded-lg bg-agent-accent/15 text-agent-accent">
             <svg
@@ -630,29 +732,34 @@ export default function App(): React.JSX.Element {
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[14px] font-bold">Reference projects</span>
-            <span className="mt-0.5 block text-[12px] text-agent-text-soft">
-              {readyProjects.length} ready · {selectedProjects.length} selected
-            </span>
           </span>
           <span className="rounded-full bg-agent-fill-strong px-2 py-0.5 text-[11px] font-bold text-agent-text-soft">
             {projects.length}
           </span>
         </button>
-        <ul className="min-h-0 flex-1 list-none overflow-auto px-3 pb-2">
+        <ul
+          aria-label="Recent chats"
+          className="desktop-history min-h-0 flex-1 list-none overflow-auto px-3 pb-2"
+        >
+          <li className="desktop-history-label">Recent chats</li>
           {visibleThreads.length === 0 ? (
             <li className="px-3 py-6 text-center text-[13px] text-agent-text-soft">
-              No chats yet. Start one with New.
+              Your chats will appear here.
             </li>
           ) : (
             visibleThreads.map((thread) => (
               <li key={thread.id} className="pb-1">
                 <button
                   type="button"
+                  disabled={busy}
+                  aria-current={thread.id === threadId && !showProjects ? 'page' : undefined}
                   className={`desktop-thread w-full rounded-xl px-3 py-2.5 text-left ${
-                    thread.id === threadId ? 'is-active' : ''
+                    thread.id === threadId && !showProjects ? 'is-active' : ''
                   }`}
                   onClick={() => {
-                    void openThread(thread.id)
+                    void openThread(thread.id).catch(() =>
+                      setNavigationError('Could not open that chat. Please try again.')
+                    )
                   }}
                 >
                   <span className="flex items-center gap-2 truncate text-[14px] font-semibold tracking-tight">
@@ -683,35 +790,20 @@ export default function App(): React.JSX.Element {
             onClick={() => setShowSettings(true)}
           >
             <span className="flex w-full items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold tracking-[0.06em] text-agent-text-soft uppercase">
-                Credits
-              </span>
-              <span className="text-[12px] font-medium text-agent-accent">Manage</span>
-            </span>
-            <span className="flex items-baseline justify-between gap-2">
-              <span className="text-[13px] font-semibold tracking-tight">
-                {userPlan ? userPlan.planName : 'No plan yet'}
-              </span>
-              <span className="text-[12px] tabular-nums text-agent-text-soft">
+              <span className="text-[12px] font-medium">AI usage</span>
+              <span className="text-[12px] text-agent-text-soft">
                 {userPlan
-                  ? `$${planSpent.toFixed(2)} / $${userPlan.openRouterBudgetUsd.toFixed(0)}`
+                  ? `${userPlan.planName} · $${planRemaining.toFixed(2)} left`
                   : 'Choose a plan'}
               </span>
             </span>
             <span className="desktop-credits-meter" aria-hidden>
-              <span style={{ width: `${userPlan ? planSpendPct : 0}%` }} />
+              <span style={{ width: `${planSpendPct}%` }} />
             </span>
-            <span className="flex items-center justify-between gap-2 text-[12px] text-agent-text-soft">
-              <span>
-                {userPlan
-                  ? `$${planRemaining.toFixed(2)} left`
-                  : 'Usage unlocks after you pick a plan'}
-              </span>
-              <span className="tabular-nums font-medium text-agent-text">
-                {formatTokens(Math.max(gain?.tokensSaved ?? 0, cloudTokensSaved))} saved
-              </span>
+            <span className="text-[11px] text-agent-text-soft" title={gainLabel(gain)}>
+              {formatTokens(Math.max(gain?.tokensSaved ?? 0, cloudTokensSaved))} tokens saved
+              <span className="float-right">View usage</span>
             </span>
-            <span className="text-[11px] leading-4 text-agent-text-soft">{gainLabel(gain)}</span>
           </button>
           {displayedPresence ? (
             <p className="pt-3 text-[12px] text-agent-text-soft">
@@ -719,8 +811,8 @@ export default function App(): React.JSX.Element {
             </p>
           ) : null}
           {roweUser || auth?.github ? (
-            <div className="desktop-account mt-1 flex flex-col gap-3">
-              <div className="flex items-center gap-3">
+            <details className="desktop-account mt-1">
+              <summary className="flex items-center gap-3" aria-label="Account options">
                 {auth?.github?.avatar ? (
                   <img
                     src={auth.github.avatar}
@@ -743,7 +835,19 @@ export default function App(): React.JSX.Element {
                     </p>
                   ) : null}
                 </div>
-              </div>
+                <svg
+                  className="desktop-account-chevron"
+                  aria-hidden="true"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                >
+                  <path d="m8 10 4 4 4-4" />
+                </svg>
+              </summary>
               <div className="flex flex-wrap gap-x-4 gap-y-2">
                 <button
                   type="button"
@@ -773,35 +877,66 @@ export default function App(): React.JSX.Element {
                   </button>
                 ) : null}
               </div>
-            </div>
+            </details>
           ) : null}
         </div>
       </aside>
 
+      {sidebarOpen ? (
+        <button
+          type="button"
+          className="desktop-sidebar-scrim"
+          aria-label="Close chats"
+          onClick={() => setSidebarOpen(false)}
+        />
+      ) : null}
+
       <section className="desktop-main flex min-w-0 flex-1 flex-col pt-14">
-        <header className="desktop-topbar flex h-12 items-center gap-3 border-b border-agent-stroke/60 px-5">
+        <header className="desktop-topbar desktop-workspace-topbar">
           <button
             type="button"
-            className="rounded-lg px-2.5 py-1.5 text-[13px] font-semibold text-agent-text-soft hover:bg-agent-fill md:hidden"
+            className="desktop-toolbar-btn"
+            aria-label="Chats"
+            aria-expanded={sidebarOpen}
+            aria-controls="chat-sidebar"
             onClick={() => setSidebarOpen((open) => !open)}
           >
-            Chats
+            <WorkspaceIcon name="history" />
+            <span>Chats</span>
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">
-            {showProjects
-              ? 'Reference projects'
-              : activeAgentName
-                ? `Agent · ${activeAgentName}`
-                : (threads.find((thread) => thread.id === threadId)?.title ?? 'Ask Rowe')}
-          </h1>
+          <div className="desktop-brand">
+            <RoweMark className="size-7" />
+            <span>Rowe</span>
+          </div>
+          <nav className="desktop-primary-nav" aria-label="Workspace">
+            <button
+              type="button"
+              aria-current={!showProjects ? 'page' : undefined}
+              onClick={() => setShowProjects(false)}
+            >
+              Chat
+            </button>
+            <button
+              type="button"
+              aria-label="Reference projects"
+              aria-current={showProjects ? 'page' : undefined}
+              onClick={() => setShowProjects(true)}
+            >
+              Projects <span>{projects.length}</span>
+            </button>
+          </nav>
+          <div className="flex-1" />
           <div
             className="desktop-mode-toggle flex shrink-0 items-center rounded-full p-0.5"
+            role="group"
             aria-label="Assistant mode"
           >
             <button
               type="button"
               className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${assistantMode === 'cursor' ? 'bg-agent-surface text-agent-text shadow-sm' : 'text-agent-text-soft hover:text-agent-text'}`}
               aria-pressed={assistantMode === 'cursor'}
+              disabled={busy}
+              title="Use Cursor to edit your workspace"
               onClick={() => switchAssistant('cursor')}
             >
               Cursor
@@ -810,6 +945,8 @@ export default function App(): React.JSX.Element {
               type="button"
               className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${assistantMode === 'system' ? 'bg-agent-accent text-white shadow-sm' : 'text-agent-text-soft hover:text-agent-text'}`}
               aria-pressed={assistantMode === 'system'}
+              disabled={busy}
+              title="Ask Rowe with your selected project context"
               onClick={() => switchAssistant('system')}
             >
               System AI
@@ -822,13 +959,28 @@ export default function App(): React.JSX.Element {
           >
             Settings
           </button>
-          {auth?.trayEnabled ? (
-            <span className="hidden text-[12px] text-agent-text-soft sm:inline">
-              In {trayLabel}
-            </span>
-          ) : null}
+          <button
+            type="button"
+            className="desktop-toolbar-btn"
+            aria-label="New chat"
+            title="New chat"
+            disabled={busy}
+            onClick={() => {
+              setNavigationError('')
+              void startThread()
+                .then(() => setShowProjects(false))
+                .catch(() => setNavigationError('Could not create a chat. Please try again.'))
+            }}
+          >
+            <WorkspaceIcon name="plus" />
+          </button>
         </header>
 
+        {navigationError ? (
+          <p className="desktop-notice" role="alert">
+            {navigationError}
+          </p>
+        ) : null}
         {showProjects ? (
           <ProjectLibrary
             projects={projects}
@@ -842,230 +994,316 @@ export default function App(): React.JSX.Element {
             }}
           />
         ) : (
-          <>
-            <div
-              className={`flex min-h-0 flex-1 px-6 ${messages.length === 0 ? 'items-center justify-center' : ''}`}
-            >
-              {messages.length === 0 ? (
-                <div className="mx-auto w-full max-w-xl px-2 text-center">
-                  {selectedProjects.length < 3 ? (
-                    <>
-                      <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-agent-accent/15 text-agent-accent">
-                        <svg
-                          className="size-7"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.7"
-                        >
-                          <path d="m4 7 8-4 8 4-8 4-8-4Z" />
-                          <path d="m4 12 8 4 8-4M4 17l8 4 8-4" />
-                        </svg>
-                      </div>
-                      <p className="desktop-empty-title mt-6 text-[34px] font-semibold tracking-tight">
-                        Build your reference library
-                      </p>
-                      <p className="mx-auto mt-3 max-w-md text-[15px] leading-6 text-agent-text-soft">
-                        Add at least three GitHub repositories (including private) or local apps so
-                        Rowe can compare patterns across codebases.
-                      </p>
-                      <div className="mt-5 flex items-center justify-center gap-2 text-[13px] font-semibold text-agent-text-soft">
-                        {Array.from({ length: 3 }).map((_, index) => (
-                          <span
-                            key={index}
-                            className={`size-2.5 rounded-full ${index < selectedProjects.length ? 'bg-agent-accent' : 'bg-agent-fill-strong'}`}
-                          />
-                        ))}
-                        <span className="ml-1">{selectedProjects.length} of 3 selected</span>
-                      </div>
-                      <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
-                        <button
-                          type="button"
-                          className="ui-btn ui-btn-primary"
-                          onClick={() => {
-                            void (async () => {
-                              try {
-                                if (!auth?.github) {
-                                  await window.api.connectGithubOAuth()
-                                  setAuth(await window.api.getAuthStatus())
-                                }
-                              } catch {
-                                // Open the library so a token can be used if OAuth is cancelled.
-                              }
-                              setLibrarySource('github')
-                              setShowProjects(true)
-                            })()
-                          }}
-                        >
-                          {auth?.github ? 'Select a GitHub project' : 'Connect GitHub'}
-                        </button>
-                        <button
-                          type="button"
-                          className="ui-btn ui-btn-secondary"
-                          onClick={() => {
-                            setLibrarySource('local')
-                            setShowProjects(true)
-                          }}
-                        >
-                          Browse a folder
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <p className="desktop-empty-title text-[34px] font-semibold tracking-tight">
-                        Ask across your projects
-                      </p>
-                      <p className="mx-auto mt-3 max-w-md text-[15px] leading-6 text-agent-text-soft">
-                        {assistantMode === 'system'
-                          ? 'System AI searches the selected repos, then answers with file and line citations.'
-                          : 'Cursor uses those projects as context for edits in your workspace.'}
-                      </p>
-                      {canAsk ? (
-                        <div className="mt-8 flex flex-col gap-2">
-                          {exampleQuestions.map((question) => (
-                            <button
-                              key={question}
-                              type="button"
-                              className="desktop-nav-card rounded-2xl px-4 py-3 text-left text-[14px] font-medium hover:opacity-95"
-                              onClick={() => {
-                                void askRowe(question)
-                              }}
-                            >
-                              {question}
-                            </button>
-                          ))}
+          <div className={`desktop-workspace ${messages.length === 0 ? 'is-home' : ''}`}>
+            <div className={`desktop-chat ${messages.length === 0 ? 'is-empty' : ''}`}>
+              {messages.length > 0 ? (
+                <h1 className="desktop-conversation-title">
+                  {activeAgentName
+                    ? `Agent · ${activeAgentName}`
+                    : (threads.find((thread) => thread.id === threadId)?.title ?? 'Chat')}
+                </h1>
+              ) : null}
+              <div
+                className={`desktop-chat-content flex min-h-0 flex-1 px-6 ${messages.length === 0 ? 'items-center justify-center' : ''}`}
+              >
+                {messages.length === 0 ? (
+                  <div className="mx-auto w-full max-w-xl px-2 text-center">
+                    {assistantMode === 'cursor' && selectedProjects.length < 3 ? (
+                      <>
+                        <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-agent-accent/15 text-agent-accent">
+                          <svg
+                            className="size-7"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.7"
+                          >
+                            <path d="m4 7 8-4 8 4-8 4-8-4Z" />
+                            <path d="m4 12 8 4 8-4M4 17l8 4 8-4" />
+                          </svg>
                         </div>
-                      ) : (
-                        <p className="mt-5 text-[13px] font-semibold text-agent-text-soft">
-                          {askBlockedReason}
+                        <p className="desktop-empty-title mt-6 text-[34px] font-semibold tracking-tight">
+                          Build your reference library
                         </p>
-                      )}
-                    </>
-                  )}
-                </div>
-              ) : (
-                <ul
-                  className="mx-auto flex w-full max-w-3xl flex-1 list-none flex-col gap-2 overflow-auto pb-4"
-                  ref={listRef}
-                >
-                  {messages.map((message) => (
-                    <li
-                      key={message.id}
-                      className={`flex w-full ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                    >
-                      {message.role === 'assistant' ? (
-                        <AssistantBubble
-                          text={message.text}
-                          userRequest={message.question}
-                          citations={message.citations}
-                          edits={message.edits}
-                          thinking={busy && !message.text}
-                          showTrail={
-                            message.id ===
-                            [...messages].reverse().find((item) => item.role === 'assistant')?.id
-                          }
-                          trailActive={busy}
-                          canHandoff={
-                            assistantMode === 'system' && Boolean(message.citations?.length)
-                          }
-                          onHandoff={() => {
-                            void (async () => {
-                              if (busyRef.current) return
-                              busyRef.current = true
-                              setBusy(true)
-                              try {
-                                await window.api.handoffToCursor({
-                                  task: message.question || message.text.slice(0, 500),
-                                  projectIds: selectedProjects.map((project) => project.id),
-                                  sendToCursor: true
-                                })
-                              } catch (error) {
-                                const err =
-                                  error instanceof Error ? error.message : 'Handoff failed'
-                                setMessages((current) => [
-                                  ...current,
-                                  {
-                                    id: crypto.randomUUID(),
-                                    role: 'assistant',
-                                    text: err
-                                  }
-                                ])
-                              } finally {
-                                busyRef.current = false
-                                setBusy(false)
-                              }
-                            })()
-                          }}
-                        />
-                      ) : (
-                        <div className="desktop-bubble-user max-w-[min(78%,40rem)] rounded-[18px] rounded-br-md px-4 py-2.5 text-[15px] leading-5 text-white select-text">
-                          {message.text ? <ChatMarkdown text={message.text} tone="user" /> : null}
+                        <p className="mx-auto mt-3 max-w-md text-[15px] leading-6 text-agent-text-soft">
+                          Add at least three GitHub repositories (including private) or local apps
+                          so Rowe can compare patterns across codebases.
+                        </p>
+                        <div className="mt-5 flex items-center justify-center gap-2 text-[13px] font-semibold text-agent-text-soft">
+                          {Array.from({ length: 3 }).map((_, index) => (
+                            <span
+                              key={index}
+                              className={`size-2.5 rounded-full ${index < selectedProjects.length ? 'bg-agent-accent' : 'bg-agent-fill-strong'}`}
+                            />
+                          ))}
+                          <span className="ml-1">{selectedProjects.length} of 3 selected</span>
                         </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            {messages.length > 0 || selectedProjects.length > 0 ? (
-              <div className="mx-auto mb-2 flex w-[min(100%-48px,48rem)] items-center gap-2 overflow-auto pb-0.5 text-[12px] text-agent-text-soft">
-                <span className="shrink-0">Using:</span>
-                {selectedProjects.length ? (
-                  selectedProjects.map((project) => (
-                    <button
-                      key={project.id}
-                      type="button"
-                      className="desktop-chip shrink-0 rounded-full px-2.5 py-1 font-semibold hover:bg-agent-fill-strong"
-                      onClick={() => setShowProjects(true)}
-                    >
-                      {project.name}
-                    </button>
-                  ))
+                        <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
+                          <button
+                            type="button"
+                            className="ui-btn ui-btn-primary"
+                            onClick={() => {
+                              void (async () => {
+                                try {
+                                  if (!auth?.github) {
+                                    await window.api.connectGithubOAuth()
+                                    setAuth(await window.api.getAuthStatus())
+                                  }
+                                } catch {
+                                  // Open the library so a token can be used if OAuth is cancelled.
+                                }
+                                setLibrarySource('github')
+                                setShowProjects(true)
+                              })()
+                            }}
+                          >
+                            {auth?.github ? 'Select a GitHub project' : 'Connect GitHub'}
+                          </button>
+                          <button
+                            type="button"
+                            className="ui-btn ui-btn-secondary"
+                            onClick={() => {
+                              setLibrarySource('local')
+                              setShowProjects(true)
+                            }}
+                          >
+                            Browse a folder
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <h1 className="desktop-empty-title text-[34px] font-semibold tracking-tight">
+                          {selectedProjects.length
+                            ? 'Ask across your projects'
+                            : 'What are we working on?'}
+                        </h1>
+                        <p className="mx-auto mt-3 max-w-md text-[15px] leading-6 text-agent-text-soft">
+                          {assistantMode === 'system'
+                            ? selectedProjects.length
+                              ? 'Ask about your code, explore an idea, or build a Moppoo workflow. Selected projects add context to your answers.'
+                              : 'Ask about code, work with files, or build a Moppoo workflow.'
+                            : 'Cursor uses those projects as context for edits in your workspace.'}
+                        </p>
+                        {!canAsk ? (
+                          <p className="mt-5 text-[13px] font-semibold text-agent-text-soft">
+                            {askBlockedReason}
+                          </p>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
                 ) : (
-                  <button
-                    type="button"
-                    className="ui-link shrink-0 text-[12px]"
-                    onClick={() => setShowProjects(true)}
+                  <ul
+                    aria-label="Conversation"
+                    aria-busy={busy}
+                    className="mx-auto flex w-full max-w-3xl flex-1 list-none flex-col gap-2 overflow-auto pb-4"
+                    ref={listRef}
                   >
-                    Select reference projects
-                  </button>
+                    {messages.map((message) => (
+                      <li
+                        key={message.id}
+                        className={`flex w-full ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                      >
+                        {message.role === 'assistant' ? (
+                          <AssistantBubble
+                            text={message.text}
+                            userRequest={message.question}
+                            citations={message.citations}
+                            edits={message.edits}
+                            thinking={busy && !message.text}
+                            showTrail={
+                              message.id ===
+                              [...messages].reverse().find((item) => item.role === 'assistant')?.id
+                            }
+                            trailActive={busy}
+                            canHandoff={
+                              assistantMode === 'system' && Boolean(message.citations?.length)
+                            }
+                            onHandoff={() => {
+                              void (async () => {
+                                if (busyRef.current) return
+                                busyRef.current = true
+                                setBusy(true)
+                                try {
+                                  await window.api.handoffToCursor({
+                                    task: message.question || message.text.slice(0, 500),
+                                    projectIds: selectedProjects.map((project) => project.id),
+                                    sendToCursor: true
+                                  })
+                                } catch (error) {
+                                  const err =
+                                    error instanceof Error ? error.message : 'Handoff failed'
+                                  setMessages((current) => [
+                                    ...current,
+                                    {
+                                      id: crypto.randomUUID(),
+                                      role: 'assistant',
+                                      text: err
+                                    }
+                                  ])
+                                } finally {
+                                  busyRef.current = false
+                                  setBusy(false)
+                                }
+                              })()
+                            }}
+                          />
+                        ) : (
+                          <div className="desktop-bubble-user max-w-[min(78%,40rem)] rounded-[18px] rounded-br-md px-4 py-2.5 text-[15px] leading-5 text-white select-text">
+                            {message.text ? <ChatMarkdown text={message.text} tone="user" /> : null}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
-            ) : null}
-            {messages.length > 0 || selectedProjects.length >= 3 ? (
-              <form
-                className="desktop-composer mx-auto mb-7 flex w-[min(100%-48px,48rem)] items-center gap-2 rounded-[22px] py-1.5 pr-1.5 pl-4"
-                onSubmit={onSubmit}
-              >
-                <input
-                  className="min-h-10 min-w-0 flex-1 border-0 bg-transparent text-[15px] text-agent-text outline-none placeholder:text-agent-text-soft"
-                  value={value}
-                  onChange={(event) => setValue(event.target.value)}
-                  placeholder={
-                    busy
-                      ? 'Rowe is answering…'
-                      : canAsk
-                        ? 'Message Rowe'
-                        : (askBlockedReason ?? 'Ask Rowe')
-                  }
-                  disabled={!canAsk}
-                  aria-label="Ask Rowe about reference projects"
-                />
-                <button
-                  type="submit"
-                  disabled={!canAsk || !value.trim() || busy}
-                  aria-label="Send"
-                  className="desktop-send grid size-10 place-items-center rounded-full bg-agent-accent text-white disabled:bg-agent-fill disabled:text-agent-text-soft"
+
+              {messages.length > 0 || selectedProjects.length > 0 ? (
+                <div className="mx-auto mb-2 flex w-[min(100%-48px,48rem)] items-center gap-2 overflow-auto pb-0.5 text-[12px] text-agent-text-soft">
+                  <span className="shrink-0">Using:</span>
+                  {selectedProjects.length ? (
+                    selectedProjects.map((project) => (
+                      <button
+                        key={project.id}
+                        type="button"
+                        className="desktop-chip shrink-0 rounded-full px-2.5 py-1 font-semibold hover:bg-agent-fill-strong"
+                        onClick={() => setShowProjects(true)}
+                      >
+                        {project.name}
+                      </button>
+                    ))
+                  ) : (
+                    <button
+                      type="button"
+                      className="ui-link shrink-0 text-[12px]"
+                      onClick={() => setShowProjects(true)}
+                    >
+                      Select reference projects
+                    </button>
+                  )}
+                </div>
+              ) : null}
+              {assistantMode === 'system' || messages.length > 0 || selectedProjects.length >= 3 ? (
+                <form
+                  aria-label="Message Rowe"
+                  className="desktop-composer mx-auto mb-7 flex w-[min(100%-48px,48rem)] items-center gap-2 rounded-[22px] py-1.5 pr-1.5 pl-4"
+                  onSubmit={onSubmit}
                 >
-                  <svg className="size-4 rotate-180" viewBox="0 0 16 16" fill="currentColor">
-                    <path d="M8 2.6a.7.7 0 0 1 .7.7v8.2l2.45-2.45a.7.7 0 1 1 1 1L8.5 14.2a.7.7 0 0 1-1 0L3.85 10.05a.7.7 0 1 1 1-1L7.3 11.5V3.3a.7.7 0 0 1 .7-.7Z" />
-                  </svg>
+                  <textarea
+                    rows={2}
+                    ref={inputRef}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === 'Enter' &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault()
+                        event.currentTarget.form?.requestSubmit()
+                      }
+                    }}
+                    className="desktop-message-input min-h-10 min-w-0 flex-1 border-0 bg-transparent text-[15px] text-agent-text outline-none placeholder:text-agent-text-soft"
+                    value={value}
+                    onChange={(event) => setValue(event.target.value)}
+                    placeholder={
+                      busy
+                        ? 'Rowe is answering…'
+                        : canAsk
+                          ? 'Message Rowe'
+                          : (askBlockedReason ?? 'Ask Rowe')
+                    }
+                    disabled={!canAsk || busy}
+                    aria-label="Message Rowe"
+                    aria-describedby="composer-help"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!canAsk || !value.trim() || busy}
+                    aria-label="Send"
+                    className="desktop-send grid size-10 place-items-center rounded-full bg-agent-accent text-white disabled:bg-agent-fill disabled:text-agent-text-soft"
+                  >
+                    <svg className="size-4 rotate-180" viewBox="0 0 16 16" fill="currentColor">
+                      <path d="M8 2.6a.7.7 0 0 1 .7.7v8.2l2.45-2.45a.7.7 0 1 1 1 1L8.5 14.2a.7.7 0 0 1-1 0L3.85 10.05a.7.7 0 1 1 1-1L7.3 11.5V3.3a.7.7 0 0 1 .7-.7Z" />
+                    </svg>
+                  </button>
+                </form>
+              ) : null}
+              {messages.length === 0 && canAsk ? (
+                <div className="desktop-suggestions" aria-label="Suggested prompts">
+                  {(selectedProjects.length
+                    ? exampleQuestions
+                    : [
+                        'What can you help me with?',
+                        'Help me plan a new feature.',
+                        'Help me create a Moppoo workflow.'
+                      ]
+                  ).map((question, index) => (
+                    <button
+                      key={question}
+                      type="button"
+                      title={question}
+                      onClick={() => {
+                        setValue(question)
+                        inputRef.current?.focus()
+                      }}
+                    >
+                      {selectedProjects.length
+                        ? ['Authentication', 'API structure', 'Error handling'][index]
+                        : ['Explore Rowe', 'Plan a feature', 'Build a workflow'][index]}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {assistantMode === 'system' || messages.length > 0 || selectedProjects.length >= 3 ? (
+                <p className="desktop-composer-help" id="composer-help">
+                  Enter to send <span aria-hidden="true">·</span> Shift + Enter for a new line
+                </p>
+              ) : null}
+            </div>
+            {messages.length === 0 ? (
+              <aside className="desktop-project-context" aria-label="Project context">
+                <div className="desktop-context-heading">
+                  <WorkspaceIcon name="projects" />
+                  <h2>Project context</h2>
+                  <span>{selectedProjects.length}</span>
+                </div>
+                <p className="desktop-context-description">
+                  Choose the codebases Rowe should use in this chat.
+                </p>
+                {selectedProjects.length ? (
+                  <ul>
+                    {selectedProjects.map((project) => (
+                      <li key={project.id}>
+                        <WorkspaceIcon name="projects" />
+                        <div>
+                          <strong>{project.name}</strong>
+                          <span>
+                            {project.source === 'github' ? 'GitHub repository' : 'Local project'}
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="desktop-context-empty">
+                    <WorkspaceIcon name="projects" />
+                    <p>No projects selected</p>
+                    <span>Add a GitHub repository or a local folder for codebase context.</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="desktop-context-action"
+                  onClick={() => setShowProjects(true)}
+                >
+                  <WorkspaceIcon name="plus" />
+                  {selectedProjects.length ? 'Manage projects' : 'Add project context'}
                 </button>
-              </form>
+              </aside>
             ) : null}
-          </>
+          </div>
         )}
       </section>
 
@@ -1122,10 +1360,10 @@ export default function App(): React.JSX.Element {
 
 function gainLabel(gain: SnipGain | null): string {
   if (!gain?.ready) {
-    return 'Waiting for snip'
+    return 'Token savings will appear here'
   }
   if (gain.commands === 0) {
-    return 'No filtered commands yet'
+    return 'No token savings yet'
   }
   return `${formatPercent(gain.avgSavings)} across ${gain.commands} commands`
 }
@@ -1205,5 +1443,28 @@ function AssistantBubble({
       ) : null}
       {edits?.length ? <EditProposals edits={edits} /> : null}
     </div>
+  )
+}
+
+function WorkspaceIcon({ name }: { name: 'history' | 'projects' | 'plus' }): React.JSX.Element {
+  const paths = {
+    history: 'M4 4h16v16H4zM9 4v16M12 9h5M12 13h5',
+    projects: 'M3 7h7l2-3h9v16H3zM3 10h18',
+    plus: 'M12 5v14M5 12h14'
+  }
+  return (
+    <svg
+      aria-hidden="true"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={paths[name]} />
+    </svg>
   )
 }
