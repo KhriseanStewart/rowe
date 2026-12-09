@@ -33,7 +33,7 @@ export function initUpdates(beforeInstall: () => void): void {
       const target =
         version && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)
           ? `https://github.com/KhriseanStewart/rowe/releases/download/v${version}/${process.platform === 'darwin' ? `rowe-${version}-${process.arch}.dmg` : `rowe-${version}-setup.exe`}`
-          : 'https://github.com/KhriseanStewart/rowe/releases/latest'
+          : 'https://github.com/KhriseanStewart/rowe/releases'
       await shell.openExternal(target)
     }
   })

@@ -2600,3 +2600,9 @@ html[data-surface='app'] .agent-trail-phase {
     gap: 6px;
   }
 }
+
+/* Updating must remain possible even when sign-in or account loading is unavailable. */
+.desktop-update-trigger {
+  position: relative;
+  z-index: 45;
+}

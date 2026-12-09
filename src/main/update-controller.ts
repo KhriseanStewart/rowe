@@ -46,14 +46,15 @@ export function createUpdateController(
   updater.autoInstallOnAppQuit = options.installMode === 'automatic'
   updater.allowDowngrade = false
   const fail = (error: Error): UpdateState => {
-    const unpublished = /404|No published versions|No releases|latest.*not found/i.test(
-      error.message
-    )
+    const unpublished =
+      /404|No published versions|No releases|latest.*not found|Cannot find latest.*release artifacts/i.test(
+        error.message
+      )
     return publish({
       status: unpublished ? 'idle' : 'error',
       progress: undefined,
       message: unpublished
-        ? 'No newer release is available.'
+        ? 'Updates are not available right now. Check again later.'
         : 'Could not check or download this update. Try again or download the installer.'
     })
   }
