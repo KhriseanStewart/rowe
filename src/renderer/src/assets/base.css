@@ -2536,3 +2536,73 @@ html[data-surface='app'] .agent-trail-phase {
   top: 14px;
   right: 12px;
 }
+
+.desktop-update-trigger.has-update {
+  color: var(--agent-accent);
+}
+.desktop-update-trigger i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.desktop-update-popover {
+  position: fixed;
+  inset: 124px 24px auto auto;
+  margin: 0;
+  width: min(320px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--agent-stroke);
+  border-radius: 12px;
+  background: var(--agent-surface);
+  color: var(--agent-text);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 12%);
+}
+.desktop-update-popover h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+.desktop-update-popover p {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--agent-text-soft);
+}
+.desktop-update-popover .ui-btn {
+  width: 100%;
+  margin-top: 16px;
+  font-size: 13px;
+}
+.desktop-update-popover .ui-link {
+  display: block;
+  margin-top: 12px;
+  font-size: 12px;
+}
+.desktop-update-popover progress {
+  width: 100%;
+  margin-top: 16px;
+  accent-color: var(--agent-accent);
+}
+@media (max-width: 1100px) {
+  .desktop-update-trigger > span {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .desktop-brand > span {
+    display: none;
+  }
+  .desktop-brand {
+    margin-right: 0;
+  }
+  .desktop-workspace-topbar {
+    padding-inline: 16px;
+    gap: 6px;
+  }
+}
+
+/* Updating must remain possible even when sign-in or account loading is unavailable. */
+.desktop-update-trigger {
+  position: relative;
+  z-index: 45;
+}

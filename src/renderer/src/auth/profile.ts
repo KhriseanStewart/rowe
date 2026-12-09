@@ -52,11 +52,7 @@ export async function syncTokensSaved(_user: User, localTokensSaved: number): Pr
 export function formatProfileContext(profile: UserProfile): string {
   return [
     `Username: ${profile.username}`,
-    `Roles: ${profile.roles.slice(0, 2).join(', ')}`,
-    profile.company && `Company: ${profile.company}`,
-    profile.industry && `Industry: ${profile.industry}`,
-    profile.experience && `Experience: ${profile.experience}`,
-    profile.goals && `Goals: ${profile.goals}`,
+    profile.roles.length > 0 && `Roles: ${profile.roles.slice(0, 2).join(', ')}`,
     profile.preferredStyle && `Preferred response style: ${profile.preferredStyle}`,
     profile.timezone && `Timezone: ${profile.timezone}`
   ]

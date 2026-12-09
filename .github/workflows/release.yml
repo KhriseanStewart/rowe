@@ -70,10 +70,10 @@ jobs:
           - name: mac-arm64
             os: macos-latest
             # Ad-hoc signed: Apple silicon will not run an unsigned app.
-            target: --mac dmg --arm64 -c.mac.identity=-
+            target: --mac dmg zip --arm64 -c.mac.identity=-
           - name: mac-x64
             os: macos-15-intel
-            target: --mac dmg --x64 -c.mac.identity=-
+            target: --mac dmg zip --x64 -c.mac.identity=-
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -136,12 +136,20 @@ jobs:
       - name: Package installer
         run: npx electron-builder ${{ matrix.target }} --publish never
 
+      - name: Keep update metadata separate for each Mac architecture
+        if: runner.os == 'macOS'
+        shell: bash
+        run: mv dist/latest-mac.yml "dist/latest-${{ matrix.name }}.yml"
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           path: |
             dist/*.exe
             dist/*.dmg
+            dist/*.zip
+            dist/*.blockmap
+            dist/latest*.yml
           if-no-files-found: error
 
   release:
@@ -158,6 +166,16 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Merge architecture-specific update metadata
+        run: |
+          npm ci --ignore-scripts
+          node scripts/merge-update-metadata.mjs artifacts/latest-mac.yml artifacts/latest-mac-arm64.yml artifacts/latest-mac-x64.yml
+
       - name: Create the GitHub Release and upload installers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -169,12 +187,17 @@ jobs:
             "artifacts/rowe-${VERSION}-setup.exe"
             "artifacts/rowe-${VERSION}-arm64.dmg"
             "artifacts/rowe-${VERSION}-x64.dmg"
+            "artifacts/rowe-${VERSION}-arm64-mac.zip"
+            "artifacts/rowe-${VERSION}-x64-mac.zip"
+            artifacts/latest.yml
+            artifacts/latest-mac.yml
             scripts/install.sh
             scripts/install.ps1
           )
           for f in "${ASSETS[@]}"; do
             test -f "$f" || { echo "::error::missing asset: $f"; ls -la artifacts; exit 1; }
           done
+          ASSETS+=(artifacts/*.blockmap)
           (cd artifacts && sha256sum rowe-* > SHA256SUMS.txt)
           ASSETS+=(artifacts/SHA256SUMS.txt)
 

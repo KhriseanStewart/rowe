@@ -3,6 +3,7 @@ productName: rowe
 directories:
   buildResources: build
 files:
+  - '!dist/**'
   - '!**/.vscode/*'
   - '!src/*'
   - '!scripts/*'
@@ -61,5 +62,6 @@ appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
 publish:
-  provider: generic
-  url: https://example.com/auto-updates
+  provider: github
+  owner: KhriseanStewart
+  repo: rowe

@@ -140,10 +140,6 @@ export async function trackPresence(input: {
 type ProfileRow = {
   username: string
   roles: string[] | null
-  company: string | null
-  industry: string | null
-  experience: string | null
-  goals: string | null
   preferred_style: string | null
   timezone: string | null
 }
@@ -152,22 +148,16 @@ export async function getUserProfile(): Promise<DbUserProfile | null> {
   requireActiveUserId()
   if (localAccounts()) return readLocalProfile()
   const [profile, account] = await Promise.all([
-    db()
-      .from('user_profiles')
-      .select('username, roles, company, industry, experience, goals, preferred_style, timezone')
-      .maybeSingle(),
+    db().from('user_profiles').select('username, roles, preferred_style, timezone').maybeSingle(),
     db().from('accounts').select('tokens_saved').maybeSingle()
   ])
   const row = must<ProfileRow | null>(profile)
-  const tokens = must<{ tokens_saved: number | string } | null>(account)
+  // Savings are supplementary and must never block profile setup.
+  const tokens = account.error ? null : (account.data as { tokens_saved: number | string } | null)
   if (!row) return null
   return {
     username: row.username,
     roles: row.roles || [],
-    company: row.company || undefined,
-    industry: row.industry || undefined,
-    experience: row.experience || undefined,
-    goals: row.goals || undefined,
     preferredStyle: row.preferred_style || undefined,
     timezone: row.timezone || undefined,
     tokensSaved: Number(tokens?.tokens_saved) || 0
@@ -178,11 +168,7 @@ export async function saveUserProfile(profile: DbUserProfile): Promise<DbUserPro
   const uid = requireActiveUserId()
   const normalized = {
     username: profile.username.trim().slice(0, 60),
-    roles: profile.roles.slice(0, 2),
-    company: profile.company?.trim().slice(0, 120) || null,
-    industry: profile.industry?.trim().slice(0, 120) || null,
-    experience: profile.experience?.trim().slice(0, 500) || null,
-    goals: profile.goals?.trim().slice(0, 500) || null,
+    roles: (profile.roles ?? []).slice(0, 2),
     preferredStyle: profile.preferredStyle?.trim().slice(0, 300) || null,
     timezone:
       profile.timezone?.trim().slice(0, 80) || Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -191,10 +177,6 @@ export async function saveUserProfile(profile: DbUserProfile): Promise<DbUserPro
     writeLocalProfile({
       username: normalized.username,
       roles: normalized.roles,
-      company: normalized.company || undefined,
-      industry: normalized.industry || undefined,
-      experience: normalized.experience || undefined,
-      goals: normalized.goals || undefined,
       preferredStyle: normalized.preferredStyle || undefined,
       timezone: normalized.timezone || undefined
     })
@@ -204,10 +186,6 @@ export async function saveUserProfile(profile: DbUserProfile): Promise<DbUserPro
         user_id: uid,
         username: normalized.username,
         roles: normalized.roles,
-        company: normalized.company,
-        industry: normalized.industry,
-        experience: normalized.experience,
-        goals: normalized.goals,
         preferred_style: normalized.preferredStyle,
         timezone: normalized.timezone,
         updated_at: new Date().toISOString()
@@ -218,10 +196,6 @@ export async function saveUserProfile(profile: DbUserProfile): Promise<DbUserPro
     userProfileContext: formatProfileContext({
       username: normalized.username,
       roles: normalized.roles,
-      company: normalized.company || undefined,
-      industry: normalized.industry || undefined,
-      experience: normalized.experience || undefined,
-      goals: normalized.goals || undefined,
       preferredStyle: normalized.preferredStyle || undefined,
       timezone: normalized.timezone || undefined
     })
@@ -291,7 +265,14 @@ function mirrorPlan(plan: DbUserPlan): void {
 export async function getUserPlan(): Promise<DbUserPlan | null> {
   requireActiveUserId()
   if (localAccounts()) return fromLocalPlan(getSettings().plan ?? localPlan())
-  const row = must<PlanRow | null>(await db().from('user_plans').select('*').maybeSingle())
+  const row = must<PlanRow | null>(
+    await db()
+      .from('user_plans')
+      .select(
+        'plan_id,plan_name,price_usd,openrouter_budget_usd,selected_at,period_key,openrouter_spend_usd,prompt_tokens,completion_tokens,ask_count'
+      )
+      .maybeSingle()
+  )
   return row ? mapPlan(row) : null
 }
 
@@ -417,11 +398,7 @@ function emptyUsage(periodKey = currentPeriodKey()): DbUserPlan['usage'] {
 function formatProfileContext(profile: DbUserProfile): string {
   return [
     `Username: ${profile.username}`,
-    `Roles: ${profile.roles.slice(0, 2).join(', ')}`,
-    profile.company && `Company: ${profile.company}`,
-    profile.industry && `Industry: ${profile.industry}`,
-    profile.experience && `Experience: ${profile.experience}`,
-    profile.goals && `Goals: ${profile.goals}`,
+    profile.roles.length > 0 && `Roles: ${profile.roles.slice(0, 2).join(', ')}`,
     profile.preferredStyle && `Preferred response style: ${profile.preferredStyle}`,
     profile.timezone && `Timezone: ${profile.timezone}`
   ]

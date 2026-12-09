@@ -13,6 +13,7 @@ import { parseRoweEditsFromText } from './lib/parseRoweEdits'
 import ProjectLibrary, { type ReferenceProject } from './components/ProjectLibrary'
 import RoweMark from './components/RoweMark'
 import SettingsPanel from './components/SettingsPanel'
+import UpdateControl from './components/UpdateControl'
 import {
   getUserPlan,
   planAllowsAsk,
@@ -926,6 +927,7 @@ export default function App(): React.JSX.Element {
             </button>
           </nav>
           <div className="flex-1" />
+          <UpdateControl />
           <div
             className="desktop-mode-toggle flex shrink-0 items-center rounded-full p-0.5"
             role="group"

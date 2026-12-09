@@ -1,6 +1,7 @@
 import './runtime-env'
 // Must load before anything that registers IPC handlers.
 import './web-security'
+import { initUpdates } from './updates'
 import { app, shell, BrowserWindow, ipcMain, screen, session as electronSession } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
@@ -265,6 +266,9 @@ function authStatus(): {
 }
 
 app.whenReady().then(() => {
+  initUpdates(() => {
+    quitting = true
+  })
   const snip = prepareSnipRuntime()
   if (snip) {
     console.log(`Rowe bundled snip at ${snip.snipBin}`)

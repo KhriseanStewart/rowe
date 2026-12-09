@@ -1,6 +1,6 @@
 {
   "name": "rowe",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Rowe: a desktop AI assistant for developers, with Moppoo workflows built in.",
   "main": "./out/main/index.js",
   "author": "Khrisean Stewart",
@@ -26,7 +26,8 @@
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "node scripts/download-snip.mjs --all && node scripts/download-koffi.mjs --all && npm run build && electron-builder --win",
     "build:mac": "node scripts/download-snip.mjs --all && node scripts/download-koffi.mjs --all && electron-vite build && electron-builder --mac",
-    "build:linux": "node scripts/download-snip.mjs --all && node scripts/download-koffi.mjs --all && electron-vite build && electron-builder --linux"
+    "build:linux": "node scripts/download-snip.mjs --all && node scripts/download-koffi.mjs --all && electron-vite build && electron-builder --linux",
+    "test:supabase": "node scripts/test-supabase-data.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
@@ -70,7 +71,8 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "vite": "^7.2.6"
+    "vite": "^7.2.6",
+    "yaml": "2.8.1"
   },
   "optionalDependencies": {
     "@esbuild/win32-x64": "^0.28.2",
