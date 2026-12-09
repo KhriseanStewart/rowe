@@ -3,6 +3,7 @@ productName: rowe
 directories:
   buildResources: build
 files:
+  - '!dist/**'
   - '!**/.vscode/*'
   - '!src/*'
   - '!scripts/*'
