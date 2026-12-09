@@ -1,3 +1,4 @@
+import { checkForUpdatesFromTray } from './updates'
 import { BrowserWindow, Menu, Tray, app, globalShortcut, nativeImage, screen } from 'electron'
 import { join } from 'path'
 import icon from '../../resources/icon.png?asset'
@@ -61,6 +62,13 @@ export function initTray(): void {
         { label: 'Open App', click: () => openAppHandler?.() },
         { label: 'Companion Mode', click: () => startCompanion() },
         { label: 'Meeting Mode', click: () => void startMeeting() },
+        {
+          label: 'Check for Updates…',
+          click: () => {
+            openAppHandler?.()
+            void checkForUpdatesFromTray()
+          }
+        },
         { label: 'Quit', role: 'quit' }
       ])
     )

@@ -2,13 +2,7 @@ import { FormEvent, useEffect, useState } from 'react'
 import RoweMark from '../components/RoweMark'
 import VoiceOrb from '../components/VoiceOrb'
 import { trackEvent, trackPresence, trackSignIn } from './presence'
-import {
-  getUserProfile,
-  hydrateLocalProfileContext,
-  PROFILE_ROLES,
-  saveUserProfile,
-  type UserProfile
-} from './profile'
+import { hydrateLocalProfileContext, saveUserProfile, type UserProfile } from './profile'
 import { getUserPlan, SELECTABLE_PLANS, saveUserPlan, type PlanId, type UserPlan } from './plan'
 import { useRoweUser } from './useRoweUser'
 
@@ -55,6 +49,8 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
   const [cursorTab, setCursorTab] = useState<'dashboard' | 'key'>('dashboard')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [setupError, setSetupError] = useState('')
+  const [setupReload, setSetupReload] = useState(0)
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [profileLoading, setProfileLoading] = useState(() => Boolean(user))
   const [profileForm, setProfileForm] = useState<UserProfile>({ username: '', roles: [] })
@@ -69,6 +65,8 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
   if (loadedUser !== user) {
     setLoadedUser(user)
     setProfile(null)
+    setSetupError('')
+    setProfileForm({ username: user?.name || '', roles: [] })
     setPlan(null)
     setProfileLoading(Boolean(user))
     setPlanLoading(Boolean(user))
@@ -80,8 +78,10 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
     void (async () => {
       try {
         await trackSignIn(user).catch(() => undefined)
-        const nextProfile = await hydrateLocalProfileContext(user).catch(() => getUserProfile(user))
-        const nextPlan = await getUserPlan(user).catch(() => null)
+        const [nextProfile, nextPlan] = await Promise.all([
+          hydrateLocalProfileContext(user),
+          getUserPlan(user)
+        ])
         if (cancelled) return
         setProfile(nextProfile)
         if (nextProfile) setProfileForm(nextProfile)
@@ -102,6 +102,9 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
             })
             .catch(() => undefined)
         }
+      } catch {
+        if (!cancelled)
+          setSetupError('Could not load your account details. Check your connection and try again.')
       } finally {
         if (!cancelled) {
           setProfileLoading(false)
@@ -112,7 +115,7 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
     return () => {
       cancelled = true
     }
-  }, [user])
+  }, [user, setupReload])
 
   useEffect(() => {
     if (!user || !status) {
@@ -147,21 +150,16 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
 
   const saveProfile = (event: FormEvent): void => {
     event.preventDefault()
-    if (!user || !profileForm.username.trim() || profileForm.roles.length === 0) {
-      setError('Add a username and at least one role.')
-      return
-    }
+    if (!user) return
     void run(async () => {
       const withTimezone: UserProfile = {
-        ...profileForm,
+        username: profileForm.username.trim() || user.name || 'You',
+        roles: [],
+        preferredStyle: profileForm.preferredStyle,
         timezone: profileForm.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
       }
       await saveUserProfile(user, withTimezone)
-      setProfile({
-        ...withTimezone,
-        username: withTimezone.username.trim(),
-        roles: withTimezone.roles.slice(0, 2)
-      })
+      setProfile(withTimezone)
     })
   }
 
@@ -240,6 +238,32 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
               : 'Loading your plan…'
         }
       />
+    )
+  }
+
+  if (user && setupError) {
+    return (
+      <div className="ui-overlay">
+        <div className="ui-card">
+          <RoweMark />
+          <h2 className="ui-title">Let’s try that again</h2>
+          <p className="ui-copy" role="alert">
+            {setupError}
+          </p>
+          <button
+            type="button"
+            className="ui-btn ui-btn-primary mt-5"
+            onClick={() => {
+              setSetupError('')
+              setProfileLoading(true)
+              setPlanLoading(true)
+              setSetupReload((value) => value + 1)
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      </div>
     )
   }
 
@@ -330,114 +354,34 @@ export default function AuthScreens({ status, onStatus }: AuthScreensProps): Rea
   }
 
   if (!profile) {
-    const toggleRole = (role: string): void => {
-      setProfileForm((current) => {
-        if (current.roles.includes(role)) {
-          return { ...current, roles: current.roles.filter((item) => item !== role) }
-        }
-        if (current.roles.length >= 2) {
-          return current
-        }
-        return { ...current, roles: [...current.roles, role] }
-      })
-    }
-
     return (
       <div className="ui-overlay">
         <div className="ui-card ui-card-wide">
           <div className="flex items-start gap-3">
             <RoweMark className="size-10 shrink-0" />
             <div className="min-w-0">
-              <p className="ui-kicker">Profile</p>
-              <h2 className="ui-title">Tell Rowe about you</h2>
-              <p className="ui-copy">
-                A short profile helps System AI match tone and priorities. You can change this
-                later.
-              </p>
+              <h2 className="ui-title">Make Rowe yours</h2>
+              <p className="ui-copy">Choose how Rowe addresses you. Everything here is optional.</p>
             </div>
           </div>
 
           <form className="ui-stack" onSubmit={saveProfile}>
             <section className="ui-section">
-              <p className="ui-section-title">Basics</p>
               <label className="ui-field">
-                <span className="ui-label">Username</span>
+                <span className="ui-label">Display name</span>
                 <input
                   className="ui-input"
-                  required
+                  maxLength={60}
                   value={profileForm.username}
                   onChange={(event) =>
                     setProfileForm({ ...profileForm, username: event.target.value })
                   }
-                  placeholder="How should Rowe address you?"
+                  placeholder={user.name || 'How should Rowe address you?'}
                   autoFocus
                 />
               </label>
-
-              <div className="ui-field">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="ui-label">Your roles</span>
-                  <span className="ui-hint">{profileForm.roles.length}/2 selected</span>
-                </div>
-                <div className="ui-chip-grid" role="group" aria-label="Roles">
-                  {PROFILE_ROLES.map((role) => {
-                    const on = profileForm.roles.includes(role)
-                    const locked = !on && profileForm.roles.length >= 2
-                    return (
-                      <button
-                        type="button"
-                        key={role}
-                        className="ui-chip"
-                        data-on={on}
-                        disabled={locked}
-                        aria-pressed={on}
-                        onClick={() => toggleRole(role)}
-                      >
-                        {role}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
             </section>
-
             <section className="ui-section">
-              <p className="ui-section-title">Context</p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="ui-field">
-                  <span className="ui-label">Company or project</span>
-                  <input
-                    className="ui-input"
-                    value={profileForm.company ?? ''}
-                    onChange={(event) =>
-                      setProfileForm({ ...profileForm, company: event.target.value })
-                    }
-                    placeholder="Optional"
-                  />
-                </label>
-                <label className="ui-field">
-                  <span className="ui-label">Industry</span>
-                  <input
-                    className="ui-input"
-                    value={profileForm.industry ?? ''}
-                    onChange={(event) =>
-                      setProfileForm({ ...profileForm, industry: event.target.value })
-                    }
-                    placeholder="SaaS, retail, finance"
-                  />
-                </label>
-              </div>
-              <label className="ui-field">
-                <span className="ui-label">What you’re working on</span>
-                <textarea
-                  className="ui-input"
-                  value={profileForm.experience ?? ''}
-                  onChange={(event) =>
-                    setProfileForm({ ...profileForm, experience: event.target.value })
-                  }
-                  placeholder="Goals, stack, or the kind of help you want"
-                />
-              </label>
               <label className="ui-field">
                 <span className="ui-label">Preferred response style</span>
                 <div className="ui-chip-grid">

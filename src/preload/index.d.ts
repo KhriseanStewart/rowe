@@ -1,3 +1,4 @@
+import type { UpdateState } from '../shared/updates'
 import { ElectronAPI } from '@electron-toolkit/preload'
 
 type CursorConnection = {
@@ -239,6 +240,12 @@ declare global {
   interface Window {
     electron: ElectronAPI
     api: {
+      getUpdateState: () => Promise<UpdateState>
+      checkForUpdates: () => Promise<UpdateState>
+      downloadUpdate: () => Promise<UpdateState>
+      installUpdate: () => Promise<UpdateState>
+      openUpdateInstaller: () => Promise<void>
+      onUpdateState: (callback: (state: UpdateState) => void) => () => void
       connectCursor: (apiKey?: string) => Promise<CursorConnection>
       sendCursorPrompt: (text: string, images?: CursorImage[], threadId?: string) => Promise<string>
       closeWindow: () => Promise<void>

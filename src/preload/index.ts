@@ -1,3 +1,4 @@
+import type { UpdateState } from '../shared/updates'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
@@ -231,6 +232,19 @@ type HistoryThread = {
 }
 
 const api = {
+  getUpdateState: (): Promise<UpdateState> => ipcRenderer.invoke('updates:state'),
+  checkForUpdates: (): Promise<UpdateState> => ipcRenderer.invoke('updates:check'),
+  downloadUpdate: (): Promise<UpdateState> => ipcRenderer.invoke('updates:download'),
+  installUpdate: (): Promise<UpdateState> => ipcRenderer.invoke('updates:install'),
+  openUpdateInstaller: (): Promise<void> => ipcRenderer.invoke('updates:installer'),
+  onUpdateState: (callback: (state: UpdateState) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: UpdateState): void =>
+      callback(state)
+    ipcRenderer.on('updates:state', listener)
+    return () => {
+      ipcRenderer.removeListener('updates:state', listener)
+    }
+  },
   connectCursor: (
     apiKey?: string
   ): Promise<{

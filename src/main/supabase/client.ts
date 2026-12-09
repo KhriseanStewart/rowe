@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app, safeStorage } from 'electron'
+import { dataErrorMessage } from './data-errors'
 import { createClient, type SupabaseClient, type SupportedStorage } from '@supabase/supabase-js'
 
 /**
@@ -87,6 +88,15 @@ export function supabase(): SupabaseClient {
     )
   }
   client = createClient(config.url, config.key, {
+    global: {
+      fetch: (input, init) =>
+        fetch(input, {
+          ...init,
+          signal: init?.signal
+            ? AbortSignal.any([init.signal, AbortSignal.timeout(20_000)])
+            : AbortSignal.timeout(20_000)
+        })
+    },
     auth: {
       storage: sessionStorage(),
       storageKey: 'rowe-auth',
@@ -116,8 +126,11 @@ type Result<T> = { data: T | null; error: { message: string; code?: string } | n
 /** Unwraps a Supabase result, turning an error into a thrown Error. */
 export function must<T>(result: Result<T>, fallback = 'The request to Supabase failed.'): T {
   if (result.error) {
-    const message = result.error.message || fallback
-    throw new Error(result.error.code === 'PT401' ? 'Sign in to continue.' : message)
+    console.warn('[rowe:data]', result.error.code ?? 'request-failed')
+    throw new Error(
+      result.error.message || result.error.code ? dataErrorMessage(result.error) : fallback,
+      { cause: result.error }
+    )
   }
   return result.data as T
 }
